@@ -28,6 +28,7 @@ test('storage defaults maxVideos to 30 and persists hidden videos cleanly', asyn
   const initialSettings = await storage.getSettings(area);
   assert.equal(initialSettings.maxVideos, 30);
   assert.equal(initialSettings.enabled, true);
+  assert.equal(initialSettings.dryRunMode, false);
 
   const updated = await storage.saveSettings({ maxVideos: 50 }, area);
   assert.equal(updated.maxVideos, 50);
@@ -103,8 +104,8 @@ function makeEl(tag, attrs = {}, text = '', children = []) {
 }
 
 function matchSingle(el, sel) {
-  // Supports simple tag, #id, .class, [attr="val"], [attr*="val"], [attr^="val"] and descendant spaces
-  const parts = sel.split(/\s+/);
+  // Supports simple tag, #id, .class, [attr="val" (i)], [attr*="val"], [attr^="val"] and descendant spaces
+  const parts = sel.match(/(?:[^\s\[]+|\[[^\]]*\])+/g) || [sel];
   if (parts.length > 1) {
     const last = parts[parts.length - 1];
     if (!matchSimple(el, last)) return false;
@@ -121,15 +122,17 @@ function matchSingle(el, sel) {
 
 function matchSimple(el, simple) {
   let rem = simple;
-  const attrRegex = /\[([^\]=*^]+)(?:([*^]?)=["']?([^"'\]]+)["']?)?\]/g;
+  const attrRegex = /\[([^\]=*^]+)(?:([*^]?)=["']?([^"'\]]+)["']?(?:\s+(i))?)?\]/g;
   let m;
   while ((m = attrRegex.exec(simple)) !== null) {
-    const [, attr, op, val] = m;
+    const [, attr, op, val, ci] = m;
     const actual = el.attrs[attr];
     if (actual === undefined) return false;
-    if (op === '' && val !== undefined && actual !== val) return false;
-    if (op === '*' && !actual.includes(val)) return false;
-    if (op === '^' && !actual.startsWith(val)) return false;
+    const lhs = ci ? actual.toLowerCase() : actual;
+    const rhs = val !== undefined && ci ? val.toLowerCase() : val;
+    if (op === '' && rhs !== undefined && lhs !== rhs) return false;
+    if (op === '*' && !lhs.includes(rhs)) return false;
+    if (op === '^' && !lhs.startsWith(rhs)) return false;
     rem = rem.replace(m[0], '');
   }
   const tagMatch = rem.match(/^([a-zA-Z0-9_-]+)/);
@@ -448,7 +451,7 @@ test('menu-injector injects enabled ⋮ menu items and respects settings toggles
     assert.equal(injectedOne, true);
     const items = dropdown.querySelectorAll('[role="menuitem"]');
     assert.equal(items.length, 1);
-    assert.equal(items[0].children[1].textContent, 'Copy channel @handle');
+    assert.equal(items[0].children[1].textContent, 'Copy channel');
 
     // All disabled
     const injectedNone = menuInjector.injectCustomMenuItems(dropdown, sampleVideo, {
@@ -461,4 +464,89 @@ test('menu-injector injects enabled ⋮ menu items and respects settings toggles
   } finally {
     globalThis.document = prevDoc;
   }
+});
+
+test('extractor extracts watchedPercent, membersOnly, upcoming, and Undo button', () => {
+  const richCard = makeEl('ytd-rich-item-renderer', {}, '', [
+    makeEl('a', { id: 'video-title-link', href: '/watch?v=status123' }, 'Upcoming Members Video'),
+    makeEl('ytd-channel-name', {}, '', [makeEl('a', { href: '/@Creator' }, 'Creator')]),
+    makeEl('ytd-thumbnail-overlay-time-status-renderer', { 'overlay-style': 'UPCOMING' }, '', [
+      makeEl('span', { id: 'text' }, 'UPCOMING')
+    ]),
+    makeEl('ytd-thumbnail-overlay-resume-playback-renderer', {}, '', [
+      makeEl('div', { id: 'progress', style: 'width: 94%;' })
+    ]),
+    makeEl('badge-shape', {}, '', [
+      makeEl('div', { class: 'ytBadgeShapeText' }, 'Members only')
+    ]),
+    makeEl('ytd-notification-multi-action-renderer', {}, '', [
+      makeEl('button', { 'aria-label': 'Undo' }, 'Undo')
+    ])
+  ]);
+
+  const extracted = extractor.extractVideoFromCard(richCard);
+  assert.equal(extracted.videoId, 'status123');
+  assert.equal(extracted.isUpcoming, true);
+  assert.equal(extracted.isLive, false);
+  assert.equal(extracted.watchedPercent, 94);
+  assert.equal(extracted.isWatched, true);
+  assert.equal(extracted.isMembersOnly, true);
+
+  const undoBtn = extractor.findUndoButton(richCard);
+  assert.ok(undoBtn);
+  assert.equal(undoBtn.textContent, 'Undo');
+});
+
+test('extractor skips [hidden] ytd-channel-name and matches JustVidman Terméklesen rule', () => {
+  const { createDefaultRule } = require('../src/shared/constants.js');
+  const { evaluateRule } = require('../src/shared/filter-engine.js');
+
+  const searchStyleCard = makeEl('ytd-video-renderer', {}, '', [
+    makeEl('a', { id: 'video-title', href: '/watch?v=CLvssPlJkWU' }, 'Karácsony 70 000 forintból | Terméklesen EXTRA #13'),
+    makeEl('ytd-channel-name', { hidden: '' }, '', [
+      makeEl('a', { href: '/@WrongHidden' }, 'WrongHidden')
+    ]),
+    makeEl('ytd-channel-name', { id: 'channel-name' }, '', [
+      makeEl('a', { href: '/@JustVidman' }, 'JustVidman')
+    ])
+  ]);
+
+  const video = extractor.extractVideoFromCard(searchStyleCard);
+  assert.equal(video.videoId, 'CLvssPlJkWU');
+  assert.equal(video.channelName, 'JustVidman');
+  assert.equal(video.channelHandle, '@JustVidman');
+
+  const rule = createDefaultRule({
+    name: 'Terméklesen',
+    channel: { mode: 'is', values: ['JustVidman'] },
+    titleConditions: [{ mode: 'contains', value: 'Terméklesen', caseSensitive: false }]
+  });
+  assert.equal(evaluateRule(video, rule).matched, true);
+});
+
+test('storage reports an invalidated extension context with a recognizable error', async () => {
+  const brokenArea = {
+    async get() {
+      throw new Error('Extension context invalidated.');
+    },
+    async set() {
+      throw new Error('Extension context invalidated.');
+    }
+  };
+  await assert.rejects(storage.getFilters(brokenArea), (err) => {
+    assert.equal(err.code, 'EXTENSION_CONTEXT_INVALIDATED');
+    assert.equal(storage.isContextInvalidatedError(err), true);
+    return true;
+  });
+  assert.equal(storage.isContextInvalidatedError(new Error('something else')), false);
+  assert.equal(storage.isExtensionContextValid(), true);
+});
+
+test('unwhitelistVideo removes a restored video so rules apply again', async () => {
+  const area = createMockStorageArea();
+  await storage.whitelistVideo('abc', area);
+  await storage.whitelistVideo('def', area);
+  assert.deepEqual(await storage.unwhitelistVideo('abc', area), ['def']);
+  assert.deepEqual(await storage.getWhitelist(area), ['def']);
+  assert.deepEqual(await storage.unwhitelistVideo('missing', area), ['def']);
 });

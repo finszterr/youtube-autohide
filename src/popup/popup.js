@@ -15,6 +15,7 @@
   let editorTitleConditions = [];
   let clearHiddenArmed = false;
   let clearHiddenTimer = null;
+  let latestActiveTabStatus = null;
 
   // DOM references
   const els = {
@@ -33,11 +34,14 @@
       settings: document.getElementById('tab-settings')
     },
     quickMaxVideos: document.getElementById('quickMaxVideos'),
+    quickDryRun: document.getElementById('quickDryRun'),
+    quickHideShortsShelf: document.getElementById('quickHideShortsShelf'),
     quickAddButtons: Array.from(document.querySelectorAll('[data-preset]')),
     ruleForm: document.getElementById('ruleForm'),
     editorTitle: document.getElementById('editorTitle'),
     cancelEditBtn: document.getElementById('cancelEditBtn'),
     cancelRuleBtn: document.getElementById('cancelRuleBtn'),
+    ruleActionSelect: document.getElementById('ruleActionSelect'),
     ruleNameInput: document.getElementById('ruleNameInput'),
     channelModeSelect: document.getElementById('channelModeSelect'),
     channelValuesInput: document.getElementById('channelValuesInput'),
@@ -52,14 +56,23 @@
     includeShortsWrap: document.getElementById('includeShortsWrap'),
     includeShortsInput: document.getElementById('includeShortsInput'),
     lengthHint: document.getElementById('lengthHint'),
+    statusWatchedSelect: document.getElementById('statusWatchedSelect'),
+    statusMembersSelect: document.getElementById('statusMembersSelect'),
+    statusUpcomingSelect: document.getElementById('statusUpcomingSelect'),
     ruleFormError: document.getElementById('ruleFormError'),
+    rulePreviewBox: document.getElementById('rulePreviewBox'),
+    rulePreviewSummary: document.getElementById('rulePreviewSummary'),
+    rulePreviewList: document.getElementById('rulePreviewList'),
     rulesList: document.getElementById('rulesList'),
     hiddenSearchInput: document.getElementById('hiddenSearchInput'),
     exportHiddenBtn: document.getElementById('exportHiddenBtn'),
     clearHiddenBtn: document.getElementById('clearHiddenBtn'),
+    hiddenNotice: document.getElementById('hiddenNotice'),
     hiddenList: document.getElementById('hiddenList'),
     settingsMaxVideos: document.getElementById('settingsMaxVideos'),
     settingsHideMode: document.getElementById('settingsHideMode'),
+    settingsDryRunMode: document.getElementById('settingsDryRunMode'),
+    settingsHideShortsShelf: document.getElementById('settingsHideShortsShelf'),
     settingsCollapseNative: document.getElementById('settingsCollapseNative'),
     settingsCustomHideLabels: document.getElementById('settingsCustomHideLabels'),
     settingsAutoScroll: document.getElementById('settingsAutoScroll'),
@@ -115,9 +128,17 @@
     if (tab && tab.id) {
       const status = await sendTabMessage(tab.id, { type: 'GET_STATUS' });
       if (status && status.isSubscriptionsPage) {
-        els.statusText.textContent = status.enabled
-          ? `Active: ${status.hiddenCount} hidden (${status.inspectedCount}/${status.maxVideos} checked)`
-          : 'Paused on Subscriptions feed';
+        latestActiveTabStatus = status;
+        if (!status.enabled) {
+          els.statusText.textContent = 'Paused on Subscriptions feed';
+        } else if (status.lastError) {
+          els.statusText.textContent = `Warning: ${status.lastError}`;
+        } else if (status.dryRunMode) {
+          els.statusText.textContent = `Preview: ${status.previewCount ?? 0} would hide (${status.inspectedCount}/${status.maxVideos} checked)`;
+        } else {
+          const limitNote = status.stoppedAtLimit ? ' · limit' : '';
+          els.statusText.textContent = `Active: ${status.hiddenCount} hidden (${status.inspectedCount}/${status.maxVideos}${limitNote})`;
+        }
 
         const inspectBtn = document.createElement('button');
         inspectBtn.className = 'btn btn-ghost btn-sm';
@@ -139,9 +160,14 @@
         if (!els.scanDrawer.classList.contains('hidden')) {
           renderScanSamples(status);
         }
+        if (!els.ruleForm.classList.contains('hidden')) {
+          updateLiveRulePreview();
+        }
         return;
       }
     }
+
+    latestActiveTabStatus = null;
 
     if (isSubUrl) {
       els.statusText.textContent = 'Reload Subscriptions tab to activate';
@@ -185,10 +211,32 @@
       meta.className = 'scan-sample-meta';
       const chan = s.channelName || s.channelHandle || '(no channel extracted)';
       const dur = s.durationText || 'no duration';
-      const verdict = s.action === 'hide' ? `HIDDEN (${s.reason})` : 'kept';
+      const hideWord = status.dryRunMode ? 'WOULD HIDE' : 'HIDDEN';
+      const verdict =
+        s.action === 'hide'
+          ? `${hideWord} (${s.reason})`
+          : s.keptByRule
+          ? `KEPT BY RULE (${s.reason})`
+          : s.reason
+          ? `kept (${s.reason})`
+          : 'kept';
       meta.textContent = `${chan} · ${dur} · ${verdict}`;
 
       row.append(top, meta);
+      if (s.videoId && (appState.whitelist || []).includes(s.videoId)) {
+        const undo = document.createElement('button');
+        undo.type = 'button';
+        undo.className = 'btn-link';
+        undo.textContent = 'Allow hiding again';
+        undo.title = 'Remove this video from the restored list so filters apply to it again';
+        undo.addEventListener('click', async () => {
+          undo.disabled = true;
+          appState.whitelist = await YT.unwhitelistVideo(s.videoId);
+          renderHeaderAndSettings();
+          undo.textContent = 'Filters apply again';
+        });
+        row.appendChild(undo);
+      }
       els.scanSamplesList.appendChild(row);
     });
   }
@@ -205,8 +253,12 @@
     const s = appState.settings;
     els.masterEnabled.checked = Boolean(s.enabled);
     els.quickMaxVideos.value = String(s.maxVideos);
+    els.quickDryRun.checked = Boolean(s.dryRunMode);
+    els.quickHideShortsShelf.checked = Boolean(s.hideShortsShelf);
     els.settingsMaxVideos.value = String(s.maxVideos);
     els.settingsHideMode.value = s.hideMode || 'native';
+    els.settingsDryRunMode.checked = Boolean(s.dryRunMode);
+    els.settingsHideShortsShelf.checked = Boolean(s.hideShortsShelf);
     els.settingsCollapseNative.checked = Boolean(s.collapseNativePlaceholder);
     els.settingsCustomHideLabels.value = s.customHideLabels || '';
     els.settingsAutoScroll.checked = Boolean(s.autoScrollToLimit);
@@ -232,6 +284,7 @@
     if (existingRule) {
       editingRuleId = existingRule.id;
       els.editorTitle.textContent = 'Edit Filter Rule';
+      els.ruleActionSelect.value = existingRule.action === 'keep' ? 'keep' : 'hide';
       els.ruleNameInput.value = existingRule.name || '';
       els.channelModeSelect.value = (existingRule.channel && existingRule.channel.mode) || 'any';
       els.channelValuesInput.value =
@@ -251,24 +304,35 @@
       els.lengthMaxInput.value =
         len.maxSeconds !== null && len.maxSeconds !== undefined ? YT.formatDuration(len.maxSeconds) : '';
       els.includeShortsInput.checked = Boolean(len.includeShorts);
+      const st = existingRule.status || {};
+      els.statusWatchedSelect.value = st.watched || 'any';
+      els.statusMembersSelect.value = st.membersOnly || 'any';
+      els.statusUpcomingSelect.value = st.upcoming || 'any';
     } else {
       editingRuleId = null;
-      els.editorTitle.textContent = 'New Filter Rule';
+      els.editorTitle.textContent = preset === 'keep' ? 'New Always-Keep Rule' : 'New Filter Rule';
+      els.ruleActionSelect.value = preset === 'keep' ? 'keep' : 'hide';
       els.ruleNameInput.value = '';
       els.channelModeSelect.value = preset === 'channel' ? 'is' : 'any';
       els.channelValuesInput.value = '';
       editorTitleConditions =
-        preset === 'title' ? [{ mode: 'contains', value: '', caseSensitive: false }] : [];
+        preset === 'title' || preset === 'keep'
+          ? [{ mode: 'contains', value: '', caseSensitive: false }]
+          : [];
       els.lengthModeSelect.value = preset === 'length' ? 'lt' : 'any';
       els.lengthMinInput.value = '';
       els.lengthMaxInput.value = '';
       els.includeShortsInput.checked = false;
+      els.statusWatchedSelect.value = 'any';
+      els.statusMembersSelect.value = 'any';
+      els.statusUpcomingSelect.value = 'any';
     }
 
     renderTitleConditionRows();
     updateLengthEditorVisibility();
     updateChannelInputVisibility();
     els.ruleForm.classList.remove('hidden');
+    updateLiveRulePreview();
 
     if (!existingRule) {
       if (preset === 'channel') els.channelValuesInput.focus();
@@ -333,6 +397,7 @@
       select.value = cond.mode || 'contains';
       select.addEventListener('change', () => {
         editorTitleConditions[idx].mode = select.value;
+        updateLiveRulePreview();
       });
 
       const input = document.createElement('input');
@@ -341,6 +406,7 @@
       input.value = cond.value || '';
       input.addEventListener('input', () => {
         editorTitleConditions[idx].value = input.value;
+        updateLiveRulePreview();
       });
 
       const caseBtn = document.createElement('button');
@@ -351,6 +417,7 @@
       caseBtn.addEventListener('click', () => {
         editorTitleConditions[idx].caseSensitive = !editorTitleConditions[idx].caseSensitive;
         caseBtn.classList.toggle('active', editorTitleConditions[idx].caseSensitive);
+        updateLiveRulePreview();
       });
 
       const removeBtn = document.createElement('button');
@@ -361,6 +428,7 @@
       removeBtn.addEventListener('click', () => {
         editorTitleConditions.splice(idx, 1);
         renderTitleConditionRows();
+        updateLiveRulePreview();
       });
 
       row.append(select, input, caseBtn, removeBtn);
@@ -371,6 +439,95 @@
   function showFormError(msg) {
     els.ruleFormError.textContent = msg;
     els.ruleFormError.classList.remove('hidden');
+  }
+
+  function buildDraftRuleFromEditor() {
+    const channelMode = els.channelModeSelect.value;
+    const channelValues =
+      channelMode === 'any' ? [] : YT.splitChannelInput(els.channelValuesInput.value);
+    const cleanTitleConds = editorTitleConditions
+      .map((c) => ({
+        mode: c.mode || 'contains',
+        value: String(c.value || '').trim(),
+        caseSensitive: Boolean(c.caseSensitive)
+      }))
+      .filter((c) => c.value.length > 0);
+    const lengthMode = els.lengthModeSelect.value;
+    const minSeconds =
+      lengthMode === 'gt' || lengthMode === 'between'
+        ? YT.parseDurationSeconds(els.lengthMinInput.value)
+        : null;
+    const maxSeconds =
+      lengthMode === 'lt' || lengthMode === 'between'
+        ? YT.parseDurationSeconds(els.lengthMaxInput.value)
+        : null;
+
+    const existing = editingRuleId ? appState.filters.find((r) => r.id === editingRuleId) : null;
+    return YT.createDefaultRule({
+      id: existing ? existing.id : undefined,
+      createdAt: existing ? existing.createdAt : Date.now(),
+      enabled: existing ? existing.enabled : true,
+      action: els.ruleActionSelect.value === 'keep' ? 'keep' : 'hide',
+      name: els.ruleNameInput.value.trim(),
+      channel: { mode: channelMode, values: channelValues },
+      titleConditions: cleanTitleConds,
+      length: {
+        mode: lengthMode,
+        minSeconds,
+        maxSeconds,
+        includeShorts: Boolean(els.includeShortsInput.checked)
+      },
+      status: {
+        watched: els.statusWatchedSelect.value,
+        membersOnly: els.statusMembersSelect.value,
+        upcoming: els.statusUpcomingSelect.value
+      }
+    });
+  }
+
+  function updateLiveRulePreview() {
+    els.rulePreviewList.textContent = '';
+    const samples =
+      latestActiveTabStatus && Array.isArray(latestActiveTabStatus.samples)
+        ? latestActiveTabStatus.samples
+        : [];
+
+    if (!latestActiveTabStatus || !latestActiveTabStatus.isSubscriptionsPage) {
+      els.rulePreviewSummary.textContent = 'Open YouTube Subscriptions to preview rule matches.';
+      return;
+    }
+    if (samples.length === 0) {
+      els.rulePreviewSummary.textContent = 'No scanned videos on tab yet — click Rescan to test.';
+      return;
+    }
+
+    const draft = buildDraftRuleFromEditor();
+    const res = YT.previewRuleMatches(draft, samples);
+    if (!res.configured) {
+      els.rulePreviewSummary.textContent = `Configure a criterion to test against ${res.total} scanned videos.`;
+      return;
+    }
+
+    const verb =
+      draft.action === 'keep'
+        ? 'Always-keep matches'
+        : 'Matches';
+    els.rulePreviewSummary.textContent = `${verb} ${res.matches.length} of ${res.total} scanned videos`;
+    const previewLimit = 4;
+    for (const m of res.matches.slice(0, previewLimit)) {
+      const row = document.createElement('div');
+      row.className = 'rule-preview-item';
+      const chan = m.channelName || m.channelHandle || '';
+      const dur = m.durationText ? ` · ${m.durationText}` : '';
+      row.textContent = `• ${m.title}${chan ? ` (${chan}${dur})` : ''}`;
+      els.rulePreviewList.appendChild(row);
+    }
+    if (res.matches.length > previewLimit) {
+      const more = document.createElement('div');
+      more.className = 'rule-preview-item';
+      more.textContent = `+ ${res.matches.length - previewLimit} more`;
+      els.rulePreviewList.appendChild(more);
+    }
   }
 
   async function handleSaveRule(e) {
@@ -435,6 +592,7 @@
       id: existing ? existing.id : undefined,
       createdAt: existing ? existing.createdAt : Date.now(),
       enabled: existing ? existing.enabled : true,
+      action: els.ruleActionSelect.value === 'keep' ? 'keep' : 'hide',
       name: els.ruleNameInput.value.trim(),
       channel: {
         mode: channelMode,
@@ -446,11 +604,16 @@
         minSeconds,
         maxSeconds,
         includeShorts: Boolean(els.includeShortsInput.checked)
+      },
+      status: {
+        watched: els.statusWatchedSelect.value,
+        membersOnly: els.statusMembersSelect.value,
+        upcoming: els.statusUpcomingSelect.value
       }
     });
 
     if (!YT.isRuleConfigured(rule)) {
-      showFormError('Add at least one filter criterion (channel, title, or length).');
+      showFormError('Add at least one filter criterion (channel, title, length, or status).');
       return;
     }
 
@@ -485,9 +648,16 @@
       return;
     }
 
-    for (const rule of appState.filters) {
+    // Display Always Keep rules first since they take priority over Hide rules
+    const orderedRules = [
+      ...appState.filters.filter((r) => r.action === 'keep'),
+      ...appState.filters.filter((r) => r.action !== 'keep')
+    ];
+
+    for (const rule of orderedRules) {
+      const isKeep = rule.action === 'keep';
       const card = document.createElement('div');
-      card.className = `rule-card${rule.enabled ? '' : ' disabled'}`;
+      card.className = `rule-card${isKeep ? ' is-keep' : ''}${rule.enabled ? '' : ' disabled'}`;
 
       const info = document.createElement('div');
       info.className = 'rule-info';
@@ -495,11 +665,26 @@
       const summary = YT.summarizeRule(rule);
       const title = document.createElement('div');
       title.className = 'rule-title';
-      title.textContent = rule.name && rule.name.trim() ? rule.name.trim() : summary;
+
+      const actionBadge = document.createElement('span');
+      actionBadge.className = `rule-action-badge ${isKeep ? 'keep' : 'hide'}`;
+      actionBadge.textContent = isKeep ? 'KEEP' : 'HIDE';
+
+      const titleText = document.createTextNode(
+        rule.name && rule.name.trim() ? rule.name.trim() : summary
+      );
+      title.append(actionBadge, titleText);
 
       const sub = document.createElement('div');
       sub.className = 'rule-summary';
-      sub.textContent = rule.name && rule.name.trim() ? summary : (rule.enabled ? 'Active' : 'Paused');
+      sub.textContent =
+        rule.name && rule.name.trim()
+          ? summary
+          : isKeep
+          ? 'Evaluated before Hide rules'
+          : rule.enabled
+          ? 'Active'
+          : 'Paused';
 
       info.append(title, sub);
 
@@ -624,7 +809,12 @@
 
       const reason = document.createElement('div');
       reason.className = 'video-reason';
-      reason.textContent = item.reason || 'Matched filter';
+      const methodBadge = document.createElement('span');
+      const isNativeHide = item.hideMethod === 'native';
+      methodBadge.className = `hide-method-badge${isNativeHide ? ' native' : ''}`;
+      methodBadge.textContent = isNativeHide ? 'Real Hide' : 'Page Hide';
+      const reasonText = document.createTextNode(item.reason || 'Matched filter');
+      reason.append(methodBadge, reasonText);
       reason.title = item.reason || '';
 
       const itemActions = document.createElement('div');
@@ -633,14 +823,26 @@
       const restoreBtn = document.createElement('button');
       restoreBtn.type = 'button';
       restoreBtn.className = 'btn btn-secondary btn-sm';
-      restoreBtn.textContent = 'Restore';
-      restoreBtn.title = 'Unhide this video and keep it visible in the feed';
+      restoreBtn.textContent = isNativeHide ? 'Undo / Whitelist' : 'Restore';
+      restoreBtn.title = isNativeHide
+        ? 'Click YouTube Undo if still on page, and whitelist so it is not re-hidden'
+        : 'Unhide this video and keep it visible in the feed';
       restoreBtn.addEventListener('click', async () => {
         appState.whitelist = await YT.whitelistVideo(item.videoId);
         appState.hiddenVideos = await YT.removeHiddenVideo(item.videoId);
         const tab = await getActiveTab();
+        let resp = null;
         if (tab && tab.id) {
-          await sendTabMessage(tab.id, { type: 'RESTORE_VIDEO', videoId: item.videoId });
+          resp = await sendTabMessage(tab.id, { type: 'RESTORE_VIDEO', videoId: item.videoId });
+        }
+        if (isNativeHide) {
+          if (resp && resp.nativeRestored) {
+            showHiddenNotice('Restored on YouTube via Undo and whitelisted.');
+          } else {
+            showHiddenNotice(
+              'Whitelisted & removed from history. Videos hidden on YouTube cannot be restored after page reload — use the video link to watch.'
+            );
+          }
         }
         renderHeaderAndSettings();
         renderHiddenList();
@@ -665,6 +867,16 @@
     }
 
     els.hiddenList.appendChild(fragment);
+  }
+
+  let hiddenNoticeTimer = null;
+  function showHiddenNotice(msg) {
+    els.hiddenNotice.textContent = msg;
+    els.hiddenNotice.classList.remove('hidden');
+    if (hiddenNoticeTimer) clearTimeout(hiddenNoticeTimer);
+    hiddenNoticeTimer = setTimeout(() => {
+      els.hiddenNotice.classList.add('hidden');
+    }, 6000);
   }
 
   function downloadJson(filename, data) {
@@ -710,6 +922,30 @@
 
   els.quickMaxVideos.addEventListener('change', () => updateMaxVideos(els.quickMaxVideos.value));
   els.settingsMaxVideos.addEventListener('change', () => updateMaxVideos(els.settingsMaxVideos.value));
+
+  async function updateDryRunMode(nextVal) {
+    appState.settings = await YT.saveSettings({ dryRunMode: Boolean(nextVal) });
+    els.quickDryRun.checked = Boolean(appState.settings.dryRunMode);
+    els.settingsDryRunMode.checked = Boolean(appState.settings.dryRunMode);
+    setTimeout(refreshActiveTabStatus, 250);
+  }
+
+  els.quickDryRun.addEventListener('change', () => updateDryRunMode(els.quickDryRun.checked));
+  els.settingsDryRunMode.addEventListener('change', () => updateDryRunMode(els.settingsDryRunMode.checked));
+
+  async function updateHideShortsShelf(nextVal) {
+    appState.settings = await YT.saveSettings({ hideShortsShelf: Boolean(nextVal) });
+    els.quickHideShortsShelf.checked = Boolean(appState.settings.hideShortsShelf);
+    els.settingsHideShortsShelf.checked = Boolean(appState.settings.hideShortsShelf);
+    setTimeout(refreshActiveTabStatus, 250);
+  }
+
+  els.quickHideShortsShelf.addEventListener('change', () =>
+    updateHideShortsShelf(els.quickHideShortsShelf.checked)
+  );
+  els.settingsHideShortsShelf.addEventListener('change', () =>
+    updateHideShortsShelf(els.settingsHideShortsShelf.checked)
+  );
 
   els.settingsHideMode.addEventListener('change', async () => {
     appState.settings = await YT.saveSettings({ hideMode: els.settingsHideMode.value });
@@ -760,7 +996,10 @@
   els.addTitleCondBtn.addEventListener('click', () => {
     editorTitleConditions.push({ mode: 'contains', value: '', caseSensitive: false });
     renderTitleConditionRows();
+    updateLiveRulePreview();
   });
+  els.ruleForm.addEventListener('input', updateLiveRulePreview);
+  els.ruleForm.addEventListener('change', updateLiveRulePreview);
   els.ruleForm.addEventListener('submit', handleSaveRule);
 
   els.hiddenSearchInput.addEventListener('input', renderHiddenList);

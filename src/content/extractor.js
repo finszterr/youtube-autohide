@@ -238,8 +238,9 @@
     let channelName = '';
     let channelUrl = '';
 
-    // Prefer a link that is NOT an avatar and has actual visible channel name text
+    // Prefer a link that is NOT an avatar, NOT inside [hidden], and has visible channel name text
     for (const link of candidateLinks) {
+      if (typeof link.closest === 'function' && link.closest('[hidden]')) continue;
       const href = link.getAttribute('href') || '';
       if (href && !channelUrl) channelUrl = href;
       if (isInsideAvatar(link)) continue;
@@ -265,6 +266,7 @@
         'yt-content-metadata-view-model span'
       ]);
       for (const el of textCandidates) {
+        if (typeof el.closest === 'function' && el.closest('[hidden]')) continue;
         const txt = cleanText(el);
         if (txt && !looksLikeOnlyDuration(txt)) {
           channelName = txt;
@@ -290,10 +292,77 @@
     return { channelName, channelHandle, channelUrl: fullChannelUrl };
   }
 
+  function findShortsShelves(doc) {
+    const rootEl = getSubscriptionsRoot(doc);
+    if (!rootEl) return [];
+    return Array.from(
+      rootEl.querySelectorAll('ytd-rich-shelf-renderer[is-shorts], ytd-reel-shelf-renderer')
+    );
+  }
+
+  function isInsideShortsShelf(cardEl) {
+    if (!cardEl || typeof cardEl.closest !== 'function') return false;
+    return Boolean(cardEl.closest('ytd-rich-shelf-renderer[is-shorts], ytd-reel-shelf-renderer'));
+  }
+
+  function extractWatchedPercent(cardEl) {
+    const progressSelectors = [
+      'ytd-thumbnail-overlay-resume-playback-renderer #progress',
+      'yt-thumbnail-overlay-progress-bar-view-model [style*="width"]',
+      '.ytThumbnailOverlayProgressBarViewModelProgressBar',
+      '[class*="ProgressBar" i][style*="width"]',
+      '#progress[style*="width"]'
+    ];
+    const bars = queryAll(cardEl, progressSelectors);
+    for (const bar of bars) {
+      const styleStr =
+        (bar.getAttribute && bar.getAttribute('style')) ||
+        (bar.style && bar.style.width) ||
+        '';
+      const match = styleStr.match(/width\s*:\s*(\d+(?:\.\d+)?)\s*%/i) || styleStr.match(/^(\d+(?:\.\d+)?)\s*%$/i);
+      if (match) {
+        const pct = parseFloat(match[1]);
+        if (Number.isFinite(pct) && pct >= 0 && pct <= 100) {
+          return pct;
+        }
+      }
+    }
+    return null;
+  }
+
+  const MEMBERS_ONLY_RE =
+    /^(members only|csak tagoknak|nur für mitglieder|réservé aux membres|solo para miembros|solo per gli abbonati|tylko dla wspierających)$/i;
+
+  function extractMembersOnly(cardEl) {
+    const direct = queryFirst(cardEl, [
+      '.badge-style-type-members-only',
+      'ytd-badge-supported-renderer .badge-style-type-members-only',
+      '[aria-label*="Members only" i]',
+      '[aria-label*="Csak tagoknak" i]'
+    ]);
+    if (direct) return true;
+
+    const badgeEls = queryAll(cardEl, [
+      'ytd-badge-supported-renderer',
+      'badge-shape',
+      'yt-badge-shape',
+      '.ytBadgeShapeText',
+      '.badge-shape-wiz__text',
+      'yt-content-metadata-view-model span'
+    ]);
+    for (const el of badgeEls) {
+      const txt = cleanText(el);
+      if (txt && MEMBERS_ONLY_RE.test(txt)) {
+        return true;
+      }
+    }
+    return false;
+  }
+
   function extractDurationAndFlags(cardEl, url) {
     const isShort = Boolean(
       (url && url.includes('/shorts/')) ||
-        (typeof cardEl.closest === 'function' && cardEl.closest('ytd-rich-shelf-renderer[is-shorts]')) ||
+        isInsideShortsShelf(cardEl) ||
         cardEl.querySelector('ytm-shorts-lockup-view-model, ytm-shorts-lockup-view-model-v2')
     );
 
@@ -316,11 +385,17 @@
     let durationText = '';
     let durationSeconds = null;
     let isLive = false;
+    let isUpcoming = false;
 
     for (const badge of badges) {
       const txt = cleanText(badge);
       if (!txt) continue;
-      if (parser.isLiveIndicator(txt)) {
+      if (parser.isUpcomingIndicator && parser.isUpcomingIndicator(txt)) {
+        isUpcoming = true;
+        if (!durationText) durationText = txt;
+        continue;
+      }
+      if (parser.isStrictLiveIndicator ? parser.isStrictLiveIndicator(txt) : parser.isLiveIndicator(txt)) {
         isLive = true;
         if (!durationText) durationText = txt;
         continue;
@@ -333,7 +408,33 @@
       }
     }
 
-    if (!isLive) {
+    if (!isUpcoming) {
+      const upcomingEl = queryFirst(cardEl, [
+        '[overlay-style="UPCOMING"]',
+        'ytd-thumbnail-overlay-time-status-renderer[overlay-style="UPCOMING"]'
+      ]);
+      if (upcomingEl) {
+        isUpcoming = true;
+        if (!durationText) durationText = 'UPCOMING';
+      }
+    }
+
+    if (!isUpcoming) {
+      const metaRows = queryAll(cardEl, [
+        'yt-content-metadata-view-model span',
+        '#metadata-line span'
+      ]);
+      for (const el of metaRows) {
+        const txt = cleanText(el);
+        if (/^(premieres|scheduled for|élő közvetítés időpontja)/i.test(txt)) {
+          isUpcoming = true;
+          if (!durationText) durationText = 'UPCOMING';
+          break;
+        }
+      }
+    }
+
+    if (!isLive && !isUpcoming) {
       const liveEl = queryFirst(cardEl, [
         '[overlay-style="LIVE"]',
         '.badge-style-type-live-now',
@@ -350,7 +451,19 @@
       durationText = 'SHORTS';
     }
 
-    return { durationText, durationSeconds, isLive, isShort };
+    const watchedPercent = extractWatchedPercent(cardEl);
+    const isMembersOnly = extractMembersOnly(cardEl);
+
+    return {
+      durationText,
+      durationSeconds,
+      isLive,
+      isUpcoming,
+      isShort,
+      watchedPercent,
+      isWatched: watchedPercent !== null && watchedPercent >= 90,
+      isMembersOnly
+    };
   }
 
   function extractThumbnail(cardEl, videoId) {
@@ -374,7 +487,16 @@
     }
 
     const { channelName, channelHandle, channelUrl } = extractChannel(cardEl);
-    const { durationText, durationSeconds, isLive, isShort } = extractDurationAndFlags(cardEl, url);
+    const {
+      durationText,
+      durationSeconds,
+      isLive,
+      isUpcoming,
+      isShort,
+      watchedPercent,
+      isWatched,
+      isMembersOnly
+    } = extractDurationAndFlags(cardEl, url);
     const thumbnailUrl = extractThumbnail(cardEl, videoId);
     const hideTarget = resolveHideTarget(cardEl);
 
@@ -388,7 +510,11 @@
       durationText,
       durationSeconds,
       isLive,
+      isUpcoming,
       isShort,
+      watchedPercent,
+      isWatched,
+      isMembersOnly,
       thumbnailUrl,
       cardElement: cardEl,
       hideTarget
@@ -398,7 +524,10 @@
   const DEFAULT_HIDE_LABELS = [
     'hide',
     'hide video',
+    'hide this video',
+    'hide from feed',
     'elrejtés',
+    'elrejt',
     'videó elrejtése',
     'ausblenden',
     'masquer',
@@ -494,6 +623,28 @@
     return { dropdown, item: null, labels: seenLabels };
   }
 
+  const UNDO_LABELS_RE =
+    /^(undo|visszavonás|rückgängig|annuler|deshacer|annulla|cofnij|ongedaan maken)$/i;
+
+  function findUndoButton(cardEl) {
+    if (!cardEl) return null;
+    const candidates = queryAll(cardEl, [
+      'ytd-notification-multi-action-renderer button',
+      'yt-notification-action-renderer button',
+      'button',
+      'a[role="button"]',
+      'tp-yt-paper-button'
+    ]);
+    for (const btn of candidates) {
+      const txt = cleanText(btn);
+      const aria = btn.getAttribute ? (btn.getAttribute('aria-label') || '').trim() : '';
+      if (UNDO_LABELS_RE.test(txt) || UNDO_LABELS_RE.test(aria)) {
+        return btn;
+      }
+    }
+    return null;
+  }
+
   const exported = {
     VIDEO_CARD_SELECTOR,
     MENU_BUTTON_SELECTOR,
@@ -501,9 +652,12 @@
     DEFAULT_HIDE_LABELS,
     getSubscriptionsRoot,
     findVideoCards,
+    findShortsShelves,
+    isInsideShortsShelf,
     resolveHideTarget,
     extractVideoFromCard,
     findMenuButton,
+    findUndoButton,
     getOpenPopupDropdown,
     findHideMenuItem
   };

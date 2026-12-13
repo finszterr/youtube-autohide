@@ -128,3 +128,84 @@ test('evaluateVideo respects whitelist over hidden history and rules', () => {
   assert.equal(ruleDecision.fromHistory, false);
   assert.match(ruleDecision.reason, /No Tech Daily/);
 });
+
+test('previewRuleMatches counts matches across sample videos even when draft rule is disabled', () => {
+  const disabledDraft = createDefaultRule({
+    enabled: false,
+    channel: { mode: 'is', values: ['Tech Daily'] },
+    length: { mode: 'lt', maxSeconds: 200 }
+  });
+
+  const samples = [
+    sampleVideo,
+    { ...sampleVideo, videoId: 'vid002', durationSeconds: 600 },
+    { ...sampleVideo, videoId: 'vid003', channelName: 'Other', channelHandle: '@Other', durationSeconds: 90 }
+  ];
+
+  const res = engine.previewRuleMatches(disabledDraft, samples);
+  assert.equal(res.configured, true);
+  assert.equal(res.total, 3);
+  assert.equal(res.matches.length, 1);
+  assert.equal(res.matches[0].videoId, 'vid001');
+
+  const emptyRes = engine.previewRuleMatches(createDefaultRule(), samples);
+  assert.equal(emptyRes.configured, false);
+  assert.equal(emptyRes.matches.length, 0);
+});
+
+test('Always Keep rules override hide rules and stored hidden history when enabled', () => {
+  const hideRule = createDefaultRule({
+    name: 'Hide Tech Daily',
+    channel: { mode: 'is', values: ['Tech Daily'] }
+  });
+  assert.equal(hideRule.action, 'hide');
+
+  const keepRule = createDefaultRule({
+    name: 'Keep Highlights',
+    action: 'keep',
+    titleConditions: [{ mode: 'contains', value: 'Highlights' }]
+  });
+
+  // Even when hideRule appears first and videoId is in hiddenIds, keepRule wins
+  const kept = engine.evaluateVideo(sampleVideo, [hideRule, keepRule], {
+    whitelistedIds: new Set(),
+    hiddenIds: new Set(['vid001']),
+    rehideStored: true
+  });
+  assert.equal(kept.action, 'keep');
+  assert.equal(kept.keptByRule, true);
+  assert.match(kept.reason, /Always keep: Keep Highlights/);
+
+  // When keepRule is disabled, hideRule takes effect normally
+  const disabledKeep = { ...keepRule, enabled: false };
+  const hidden = engine.evaluateVideo(sampleVideo, [hideRule, disabledKeep], {
+    whitelistedIds: new Set(),
+    hiddenIds: new Set(),
+    rehideStored: true
+  });
+  assert.equal(hidden.action, 'hide');
+});
+
+test('status rules filter watched, membersOnly, and upcoming videos', () => {
+  const watchedRule = createDefaultRule({
+    status: { watched: 'watched_90' }
+  });
+  assert.equal(engine.evaluateRule({ ...sampleVideo, watchedPercent: 95 }, watchedRule).matched, true);
+  assert.equal(engine.evaluateRule({ ...sampleVideo, watchedPercent: 40 }, watchedRule).matched, false);
+  assert.equal(engine.evaluateRule({ ...sampleVideo, watchedPercent: null }, watchedRule).matched, false);
+
+  const membersRule = createDefaultRule({
+    status: { membersOnly: 'only' }
+  });
+  assert.equal(engine.evaluateRule({ ...sampleVideo, isMembersOnly: true }, membersRule).matched, true);
+  assert.equal(engine.evaluateRule({ ...sampleVideo, isMembersOnly: false }, membersRule).matched, false);
+
+  const upcomingRule = createDefaultRule({
+    status: { upcoming: 'only' }
+  });
+  assert.equal(engine.evaluateRule({ ...sampleVideo, isUpcoming: true }, upcomingRule).matched, true);
+  assert.equal(engine.evaluateRule({ ...sampleVideo, isUpcoming: false }, upcomingRule).matched, false);
+  assert.match(engine.summarizeRule(watchedRule), /Watched \(≥ 90%\)/);
+  assert.match(engine.summarizeRule(membersRule), /Members-only/);
+  assert.match(engine.summarizeRule(upcomingRule), /Upcoming/);
+});

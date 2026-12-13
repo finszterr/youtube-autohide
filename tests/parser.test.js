@@ -20,6 +20,18 @@ test('parseDurationSeconds handles clock, unit, numeric, and live/shorts strings
   assert.equal(parser.parseDurationSeconds(null), null);
 });
 
+test('isUpcomingIndicator and isStrictLiveIndicator distinguish upcoming from live', () => {
+  assert.equal(parser.isUpcomingIndicator('UPCOMING'), true);
+  assert.equal(parser.isUpcomingIndicator('Premiere'), true);
+  assert.equal(parser.isUpcomingIndicator('Hamarosan'), true);
+  assert.equal(parser.isUpcomingIndicator('LIVE'), false);
+
+  assert.equal(parser.isStrictLiveIndicator('LIVE'), true);
+  assert.equal(parser.isStrictLiveIndicator('LIVE NOW'), true);
+  assert.equal(parser.isStrictLiveIndicator('UPCOMING'), false);
+  assert.equal(parser.isStrictLiveIndicator('Premiere'), false);
+});
+
 test('formatDuration formats seconds to mm:ss or h:mm:ss', () => {
   assert.equal(parser.formatDuration(45), '0:45');
   assert.equal(parser.formatDuration(754), '12:34');
@@ -81,4 +93,17 @@ test('matchTitleCondition supports all modes and invalid regex safely', () => {
     parser.matchTitleCondition('EP #42', { mode: 'regex', value: '[invalid(' }),
     false
   );
+});
+
+test('matchTitleCondition ignores Unicode composition, invisible chars and NBSP differences', () => {
+  const title = 'Karácsony 70 000 forintból | Terméklesen EXTRA #13';
+  const cond = { mode: 'contains', value: 'Terméklesen' };
+  assert.equal(parser.matchTitleCondition(title.normalize('NFD'), cond), true);
+  assert.equal(parser.matchTitleCondition(title, { ...cond, value: cond.value.normalize('NFD') }), true);
+  assert.equal(parser.matchTitleCondition(title.replace('Termék', 'Ter\u200Bmék'), cond), true);
+  assert.equal(
+    parser.matchTitleCondition(title.replace('| Termék', '|\u00A0Termék'), { mode: 'contains', value: '| Terméklesen' }),
+    true
+  );
+  assert.equal(parser.normalizeText('Just\u200BVidman'), 'justvidman');
 });

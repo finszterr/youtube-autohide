@@ -5,6 +5,8 @@
   if (!YT) return;
 
   const HIDDEN_CLASS = 'yt-autohide-hidden';
+  const PREVIEW_CLASS = 'yt-autohide-preview-match';
+  const PREVIEW_BADGE_CLASS = 'yt-autohide-preview-badge';
   const PILL_HOST_ID = 'yt-autohide-status-pill';
 
   let state = {
@@ -30,6 +32,42 @@
   let lastUserMenuContext = null;
   let popupObserver = null;
   let popupCleanupTimer = null;
+  let retired = false;
+
+  /**
+   * Returns false (and shuts this script down) once the extension was reloaded/updated while
+   * this tab stayed open. The freshly injected copy takes over after the page is refreshed.
+   */
+  function isAlive() {
+    if (retired) return false;
+    if (YT.isExtensionContextValid && !YT.isExtensionContextValid()) {
+      retire();
+      return false;
+    }
+    return true;
+  }
+
+  function retire() {
+    if (retired) return;
+    retired = true;
+    sessionGeneration += 1;
+    nativeHideQueue = [];
+    try {
+      stopObserver();
+      stopPopupMenuObserver();
+      const pill = document.getElementById(PILL_HOST_ID);
+      if (pill) pill.remove();
+    } catch (_) {
+      // ignore
+    }
+  }
+
+  window.addEventListener('unhandledrejection', (e) => {
+    if (YT.isContextInvalidatedError && YT.isContextInvalidatedError(e.reason)) {
+      e.preventDefault();
+      retire();
+    }
+  });
 
   function createFreshSession() {
     return {
@@ -39,10 +77,12 @@
       inspectedSet: new Set(),
       inspectedSamples: new Map(), // videoId -> debug summary
       hiddenSet: new Set(),
+      previewMatchSet: new Set(),
       nativeQueuedSet: new Set(),
       nativeDoneSet: new Set(),
       pendingDurationRetries: new Map(), // videoId -> retryCount
-      stoppedAtLimit: false
+      stoppedAtLimit: false,
+      lastError: ''
     };
   }
 
@@ -54,6 +94,7 @@
   }
 
   async function loadExtensionState() {
+    if (!isAlive()) throw new Error('Extension context invalidated');
     const loaded = await YT.getAllState();
     state = {
       settings: loaded.settings,
@@ -67,16 +108,41 @@
     return state.filters.some((r) => r && r.enabled && YT.hasActiveLengthRule(r.length));
   }
 
-  function applyVisibility(video, shouldHide, reason) {
+  function applyVisibility(video, shouldHide, reason, hideMethod = 'dom') {
     const target = video.hideTarget || video.cardElement;
     if (!target) return;
     if (shouldHide) {
       target.classList.add(HIDDEN_CLASS);
       target.setAttribute('data-ytah-video-id', video.videoId);
       target.setAttribute('data-ytah-reason', reason || '');
+      target.setAttribute('data-ytah-hide-method', hideMethod);
     } else {
       target.classList.remove(HIDDEN_CLASS);
       target.removeAttribute('data-ytah-reason');
+    }
+  }
+
+  function isCardNativeHiddenFor(cardEl, videoId) {
+    return (
+      Boolean(cardEl) &&
+      cardEl.getAttribute('data-ytah-native-hidden') === 'true' &&
+      cardEl.getAttribute('data-ytah-video-id') === videoId
+    );
+  }
+
+  function applyShortsShelfVisibility() {
+    if (!YT.findShortsShelves) return;
+    const shelves = YT.findShortsShelves(document);
+    const shouldHide =
+      state.settings.enabled && !state.settings.dryRunMode && Boolean(state.settings.hideShortsShelf);
+    for (const shelf of shelves) {
+      if (shouldHide) {
+        shelf.classList.add(HIDDEN_CLASS);
+        shelf.setAttribute('data-ytah-shorts-shelf', 'true');
+      } else {
+        shelf.classList.remove(HIDDEN_CLASS);
+        shelf.removeAttribute('data-ytah-shorts-shelf');
+      }
     }
   }
 
@@ -88,8 +154,45 @@
     }
   }
 
+  function applyPreviewMarker(video, shouldPreview, reason) {
+    const target = video.cardElement || video.hideTarget;
+    if (!target) return;
+    const existingBadge = target.querySelector('[data-ytah-preview="true"]');
+    if (shouldPreview) {
+      target.classList.add(PREVIEW_CLASS);
+      const label = `Would hide: ${reason || 'Matched filter'}`;
+      if (existingBadge) {
+        if (existingBadge.textContent !== label) {
+          existingBadge.textContent = label;
+          existingBadge.title = label;
+        }
+      } else {
+        const badge = document.createElement('div');
+        badge.className = PREVIEW_BADGE_CLASS;
+        badge.setAttribute('data-ytah-preview', 'true');
+        badge.textContent = label;
+        badge.title = label;
+        target.appendChild(badge);
+      }
+    } else {
+      target.classList.remove(PREVIEW_CLASS);
+      if (existingBadge) existingBadge.remove();
+    }
+  }
+
+  function clearAllPreviewMarkers() {
+    const marked = document.querySelectorAll(`.${PREVIEW_CLASS}`);
+    for (const el of marked) {
+      el.classList.remove(PREVIEW_CLASS);
+    }
+    const badges = document.querySelectorAll('[data-ytah-preview="true"]');
+    for (const b of badges) {
+      b.remove();
+    }
+  }
+
   function scheduleScan(delayMs = 180) {
-    if (!isSubscriptionsPage()) return;
+    if (!isAlive() || !isSubscriptionsPage()) return;
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
       scanTimer = null;
@@ -131,14 +234,29 @@
   }
 
   async function runScan() {
-    if (isScanning || !isSubscriptionsPage()) return;
+    if (isScanning || !isAlive() || !isSubscriptionsPage()) return;
     isScanning = true;
     try {
       if (!state.settings.enabled) {
         unhideAllDom();
+        clearAllPreviewMarkers();
+        applyShortsShelfVisibility();
         session.hiddenSet.clear();
+        session.previewMatchSet.clear();
         updateStatusPill();
         return;
+      }
+
+      applyShortsShelfVisibility();
+
+      const isDryRun = Boolean(state.settings.dryRunMode);
+      if (isDryRun) {
+        unhideAllDom();
+        nativeHideQueue = [];
+        session.nativeQueuedSet.clear();
+      } else {
+        clearAllPreviewMarkers();
+        session.previewMatchSet.clear();
       }
 
       const cards = YT.findVideoCards(document);
@@ -149,6 +267,9 @@
       let needsRetry = false;
 
       for (const card of cards) {
+        if (state.settings.hideShortsShelf && YT.isInsideShortsShelf && YT.isInsideShortsShelf(card)) {
+          continue;
+        }
         const video = YT.extractVideoFromCard(card);
         if (!video) continue;
 
@@ -195,34 +316,59 @@
           title: video.title,
           channelName: video.channelName,
           channelHandle: video.channelHandle,
+          channelUrl: video.channelUrl,
           durationText: video.durationText,
+          durationSeconds: video.durationSeconds,
+          isShort: video.isShort,
+          isLive: video.isLive,
+          isUpcoming: video.isUpcoming,
+          watchedPercent: video.watchedPercent,
+          isWatched: video.isWatched,
+          isMembersOnly: video.isMembersOnly,
           action: decision.action,
+          keptByRule: Boolean(decision.keptByRule),
           reason: decision.reason || ''
         });
 
+        if (isDryRun) {
+          if (decision.action === 'hide') {
+            applyPreviewMarker(video, true, decision.reason);
+            session.previewMatchSet.add(key);
+          } else {
+            applyPreviewMarker(video, false);
+            session.previewMatchSet.delete(key);
+          }
+          continue;
+        }
+
         if (decision.action === 'hide') {
           if (state.settings.hideMode === 'dom') {
-            applyVisibility(video, true, decision.reason);
+            applyVisibility(video, true, decision.reason, 'dom');
             session.hiddenSet.add(key);
 
             if (!decision.fromHistory || !state.hiddenIds.has(key)) {
               state.hiddenIds.add(key);
-              newlyHiddenRecords.push(buildHiddenRecord(video, decision));
+              newlyHiddenRecords.push(buildHiddenRecord(video, decision, 'dom'));
             }
           } else {
             // Native YouTube Hide (click ⋮ -> Hide sequentially)
             if (
               !session.nativeDoneSet.has(key) &&
               !session.nativeQueuedSet.has(key) &&
-              card.getAttribute('data-ytah-native-hidden') !== 'true'
+              !isCardNativeHiddenFor(card, key)
             ) {
               session.nativeQueuedSet.add(key);
               nativeHideQueue.push({ video, decision });
             }
           }
-        } else if (state.settings.hideMode === 'dom') {
+        } else if (
+          state.settings.hideMode === 'dom' ||
+          (video.hideTarget || video.cardElement)?.getAttribute('data-ytah-hide-method') === 'dom'
+        ) {
+          // Also undo the in-page fallback used when YouTube's own Hide failed.
           applyVisibility(video, false);
           session.hiddenSet.delete(key);
+          session.nativeDoneSet.delete(key);
         }
       }
 
@@ -242,13 +388,17 @@
 
       updateStatusPill();
     } catch (err) {
-      console.warn('[YouTube AutoHide] Scan error:', err);
+      if (YT.isContextInvalidatedError && YT.isContextInvalidatedError(err)) {
+        retire();
+      } else {
+        console.warn('[YouTube AutoHide] Scan error:', err);
+      }
     } finally {
       isScanning = false;
     }
   }
 
-  function buildHiddenRecord(video, decision) {
+  function buildHiddenRecord(video, decision, hideMethod = 'native') {
     return {
       videoId: video.videoId,
       url: video.url,
@@ -260,6 +410,10 @@
       durationSeconds: video.durationSeconds,
       isShort: video.isShort,
       isLive: video.isLive,
+      isUpcoming: Boolean(video.isUpcoming),
+      isMembersOnly: Boolean(video.isMembersOnly),
+      watchedPercent: video.watchedPercent ?? null,
+      hideMethod,
       thumbnailUrl: video.thumbnailUrl,
       matchedRuleId: decision.rule ? decision.rule.id : 'history',
       matchedRuleName: decision.rule && decision.rule.name ? decision.rule.name : '',
@@ -317,23 +471,38 @@
     isProgrammaticMenuOpen = true;
     lastUserMenuContext = null;
     try {
-      const preExisting = YT.getOpenPopupDropdown(document);
-      if (preExisting && YT.removeInjectedMenu) {
-        YT.removeInjectedMenu(preExisting);
-      }
+      let lastReason = '';
+      // Two attempts: the first can fail when a menu (e.g. the one used to create the filter)
+      // is still open, because clicking ⋮ then just toggles it closed.
+      for (let attempt = 0; attempt < 2; attempt += 1) {
+        const preExisting = YT.getOpenPopupDropdown(document);
+        if (preExisting) {
+          if (YT.removeInjectedMenu) YT.removeInjectedMenu(preExisting);
+          closeOpenMenu();
+          await sleep(200);
+        }
 
-      menuBtn.click();
-      const { item, labels } = await waitForHideMenuItem(1500);
-      if (!item) {
+        menuBtn.click();
+        const { item, labels } = await waitForHideMenuItem(1500);
+        if (item) {
+          item.click();
+          // Confirm YouTube really hid it: the card is replaced/removed or shows an Undo button.
+          const deadline = Date.now() + 1500;
+          while (Date.now() < deadline) {
+            await sleep(150);
+            if (!document.contains(cardEl) || (YT.findUndoButton && YT.findUndoButton(cardEl))) {
+              return { ok: true, reason: '' };
+            }
+          }
+          return { ok: false, reason: 'YouTube did not confirm the Hide click' };
+        }
+
         closeOpenMenu();
-        await sleep(120);
+        await sleep(200);
         const seen = labels.length ? ` (menu items: ${labels.join(', ')})` : ' (menu did not open)';
-        return { ok: false, reason: `"Hide" option not found${seen}` };
+        lastReason = `"Hide" option not found${seen}`;
       }
-
-      item.click();
-      await sleep(260);
-      return { ok: true, reason: '' };
+      return { ok: false, reason: lastReason };
     } finally {
       isProgrammaticMenuOpen = false;
     }
@@ -358,7 +527,7 @@
           !video.cardElement ||
           !document.contains(video.cardElement) ||
           session.nativeDoneSet.has(key) ||
-          video.cardElement.getAttribute('data-ytah-native-hidden') === 'true'
+          isCardNativeHiddenFor(video.cardElement, key)
         ) {
           continue;
         }
@@ -370,21 +539,34 @@
           session.nativeDoneSet.add(key);
           session.hiddenSet.add(key);
           video.cardElement.setAttribute('data-ytah-native-hidden', 'true');
+          video.cardElement.setAttribute('data-ytah-video-id', key);
+          video.cardElement.setAttribute('data-ytah-hide-method', 'native');
 
           if (state.settings.collapseNativePlaceholder) {
-            applyVisibility(video, true, decision.reason);
+            applyVisibility(video, true, decision.reason, 'native');
           }
 
           if (!decision.fromHistory || !state.hiddenIds.has(key)) {
             state.hiddenIds.add(key);
-            await YT.recordHiddenVideos([buildHiddenRecord(video, decision)]);
+            await YT.recordHiddenVideos([buildHiddenRecord(video, decision, 'native')]);
           }
         } else {
+          // YouTube's own Hide could not be triggered: hide the card in the page instead,
+          // so a matching video never stays visible.
           session.nativeDoneSet.add(key);
+          session.hiddenSet.add(key);
+          session.lastError = result.reason;
+          applyVisibility(video, true, decision.reason, 'dom');
           const sample = session.inspectedSamples.get(key);
           if (sample) {
-            sample.action = 'keep';
-            sample.reason = result.reason;
+            sample.reason = `${decision.reason} (hidden in page only: ${result.reason})`;
+          }
+          if (!decision.fromHistory || !state.hiddenIds.has(key)) {
+            state.hiddenIds.add(key);
+            await YT.recordHiddenVideos([buildHiddenRecord(video, decision, 'dom')]);
+          }
+          if (YT.showToast) {
+            YT.showToast(`AutoHide: ${result.reason} — hid the video in the page instead`);
           }
         }
         updateStatusPill();
@@ -428,6 +610,9 @@
       }
       .dot.paused {
         background: #71717a;
+      }
+      .dot.preview {
+        background: #f59e0b;
       }
       .text {
         white-space: nowrap;
@@ -529,10 +714,19 @@
 
     if (!state.settings.enabled) {
       dot.classList.add('paused');
+      dot.classList.remove('preview');
       text.textContent = 'AutoHide paused';
       toggleBtn.textContent = 'Resume';
-    } else {
+    } else if (state.settings.dryRunMode) {
       dot.classList.remove('paused');
+      dot.classList.add('preview');
+      const inspected = session.inspectedSet.size;
+      const max = state.settings.maxVideos;
+      const previewCount = session.previewMatchSet.size;
+      text.textContent = `Preview: ${previewCount} would hide (${inspected}/${max})`;
+      toggleBtn.textContent = 'Pause';
+    } else {
+      dot.classList.remove('paused', 'preview');
       const inspected = session.inspectedSet.size;
       const max = state.settings.maxVideos;
       const hidden = session.hiddenSet.size;
@@ -548,6 +742,7 @@
     autoScrollAttempts = 0;
     pillDismissed = false;
     unhideAllDom();
+    clearAllPreviewMarkers();
     scheduleScan(50);
   }
 
@@ -559,7 +754,15 @@
     observer = new MutationObserver((mutations) => {
       if (!isSubscriptionsPage()) return;
       for (const m of mutations) {
-        if (m.addedNodes && m.addedNodes.length > 0) {
+        if (!m.addedNodes || m.addedNodes.length === 0) continue;
+        for (const node of m.addedNodes) {
+          if (
+            node &&
+            node.getAttribute &&
+            node.getAttribute('data-ytah-preview') === 'true'
+          ) {
+            continue;
+          }
           scheduleScan(180);
           return;
         }
@@ -632,6 +835,8 @@
 
       YT.injectCustomMenuItems(dropdown, lastUserMenuContext.video, state.settings, {
         closeMenu: closeOpenMenu,
+        getSamples: () =>
+          session.inspectedOrder.map((id) => session.inspectedSamples.get(id)).filter(Boolean),
         onFilterSaved: async () => {
           await loadExtensionState();
           if (isSubscriptionsPage()) {
@@ -667,6 +872,7 @@
 
   function handleUserMenuTrigger(target) {
     if (isProgrammaticMenuOpen || !target || typeof target.closest !== 'function') return;
+    if (!isAlive()) return;
     if (!anyMenuFeatureEnabled()) return;
     const menuBtn = target.closest(YT.MENU_BUTTON_SELECTOR);
     if (!menuBtn) return;
@@ -712,11 +918,14 @@
     return {
       isSubscriptionsPage: isSubscriptionsPage(),
       enabled: state.settings.enabled,
+      dryRunMode: Boolean(state.settings.dryRunMode),
       maxVideos: state.settings.maxVideos,
       totalCardsFound: session.totalCardsFound,
       inspectedCount: session.inspectedSet.size,
       hiddenCount: session.hiddenSet.size,
+      previewCount: session.previewMatchSet.size,
       stoppedAtLimit: session.stoppedAtLimit,
+      lastError: session.lastError || '',
       samples: session.inspectedOrder.map((id) => session.inspectedSamples.get(id)).filter(Boolean)
     };
   }
@@ -724,7 +933,7 @@
   // Listen to storage changes so popup edits take effect immediately on open tabs.
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener(async (changes, areaName) => {
-      if (areaName !== 'local') return;
+      if (areaName !== 'local' || !isAlive()) return;
       await loadExtensionState();
       if (!isSubscriptionsPage()) return;
 
@@ -767,14 +976,32 @@
       if (msg.type === 'RESTORE_VIDEO' && msg.videoId) {
         state.whitelistedIds.add(msg.videoId);
         state.hiddenIds.delete(msg.videoId);
-        const hiddenEl = document.querySelector(`[data-ytah-video-id="${CSS.escape(msg.videoId)}"]`);
-        if (hiddenEl) {
+        let nativeRestored = false;
+        let foundInDom = false;
+        const hiddenEls = document.querySelectorAll(
+          `[data-ytah-video-id="${CSS.escape(msg.videoId)}"]`
+        );
+        for (const hiddenEl of hiddenEls) {
+          foundInDom = true;
+          const wasNative =
+            hiddenEl.getAttribute('data-ytah-hide-method') === 'native' ||
+            hiddenEl.getAttribute('data-ytah-native-hidden') === 'true';
           hiddenEl.classList.remove(HIDDEN_CLASS);
           hiddenEl.removeAttribute('data-ytah-reason');
+          hiddenEl.removeAttribute('data-ytah-native-hidden');
+          hiddenEl.removeAttribute('data-ytah-hide-method');
+          if (wasNative && YT.findUndoButton) {
+            const undoBtn = YT.findUndoButton(hiddenEl);
+            if (undoBtn) {
+              undoBtn.click();
+              nativeRestored = true;
+            }
+          }
         }
+        session.nativeDoneSet.delete(msg.videoId);
         session.hiddenSet.delete(msg.videoId);
         updateStatusPill();
-        sendResponse({ ok: true });
+        sendResponse({ ok: true, foundInDom, nativeRestored });
         return true;
       }
     });
@@ -800,10 +1027,10 @@
 
   // YouTube SPA navigation hooks
   window.addEventListener('yt-navigate-finish', () => {
-    handleNavigation();
+    if (isAlive()) handleNavigation();
   });
   window.addEventListener('popstate', () => {
-    handleNavigation();
+    if (isAlive()) handleNavigation();
   });
 
   // Initial boot

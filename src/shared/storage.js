@@ -16,14 +16,47 @@
     throw new Error('chrome.storage.local is not available');
   }
 
+  /**
+   * After the extension is reloaded or updated, content scripts already injected in open tabs
+   * keep running but lose access to chrome.* APIs ("Extension context invalidated").
+   */
+  function isExtensionContextValid() {
+    if (typeof chrome === 'undefined' || !chrome.runtime) return true; // not in an extension (tests)
+    try {
+      return Boolean(chrome.runtime.id);
+    } catch (_) {
+      return false;
+    }
+  }
+
+  function isContextInvalidatedError(err) {
+    if (!err) return false;
+    if (err.code === 'EXTENSION_CONTEXT_INVALIDATED') return true;
+    return /extension context invalidated/i.test(String(err.message || err));
+  }
+
+  function contextInvalidatedError() {
+    const err = new Error('Extension context invalidated');
+    err.code = 'EXTENSION_CONTEXT_INVALIDATED';
+    return err;
+  }
+
+  async function runStorageOp(area, op) {
+    if (!area && !isExtensionContextValid()) throw contextInvalidatedError();
+    try {
+      return await op(getStorageArea(area));
+    } catch (err) {
+      if (isContextInvalidatedError(err)) throw contextInvalidatedError();
+      throw err;
+    }
+  }
+
   async function storageGet(keys, area) {
-    const store = getStorageArea(area);
-    return store.get(keys);
+    return runStorageOp(area, (store) => store.get(keys));
   }
 
   async function storageSet(obj, area) {
-    const store = getStorageArea(area);
-    return store.set(obj);
+    return runStorageOp(area, (store) => store.set(obj));
   }
 
   async function getSettings(area) {
@@ -116,6 +149,14 @@
     return list;
   }
 
+  async function unwhitelistVideo(videoId, area) {
+    const list = await getWhitelist(area);
+    if (!videoId || !list.includes(videoId)) return list;
+    const next = list.filter((id) => id !== videoId);
+    await storageSet({ [STORAGE_KEYS.WHITELIST]: next }, area);
+    return next;
+  }
+
   async function clearWhitelist(area) {
     await storageSet({ [STORAGE_KEYS.WHITELIST]: [] }, area);
     return [];
@@ -132,6 +173,8 @@
   }
 
   const exported = {
+    isExtensionContextValid,
+    isContextInvalidatedError,
     getSettings,
     saveSettings,
     getFilters,
@@ -142,6 +185,7 @@
     clearHiddenVideos,
     getWhitelist,
     whitelistVideo,
+    unwhitelistVideo,
     clearWhitelist,
     getAllState
   };

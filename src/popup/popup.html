@@ -60,11 +60,22 @@
           </div>
         </div>
 
+        <label class="checkbox-row preview-toggle-bar" title="Highlight matching videos on YouTube without hiding them">
+          <input type="checkbox" id="quickDryRun" />
+          <span>Preview mode (dry-run: highlight matches without hiding)</span>
+        </label>
+
+        <label class="checkbox-row preview-toggle-bar" title="Hide the YouTube Shorts shelf on the Subscriptions feed">
+          <input type="checkbox" id="quickHideShortsShelf" />
+          <span>Hide Shorts shelf on Subscriptions feed</span>
+        </label>
+
         <div class="quick-add-row" id="quickAddRow">
           <button type="button" class="btn btn-primary btn-sm" data-preset="channel">+ Channel</button>
           <button type="button" class="btn btn-secondary btn-sm" data-preset="title">+ Title</button>
           <button type="button" class="btn btn-secondary btn-sm" data-preset="length">+ Length</button>
           <button type="button" class="btn btn-secondary btn-sm" data-preset="combined">+ Combined</button>
+          <button type="button" class="btn btn-keep btn-sm" data-preset="keep">+ Always Keep</button>
         </div>
 
         <form id="ruleForm" class="card rule-editor hidden" autocomplete="off">
@@ -73,9 +84,18 @@
             <button type="button" id="cancelEditBtn" class="btn-icon" title="Close">✕</button>
           </div>
 
-          <div class="field">
-            <label for="ruleNameInput">Rule Name (optional)</label>
-            <input type="text" id="ruleNameInput" placeholder="e.g. Hide short clips from News" />
+          <div class="row-2">
+            <div class="field">
+              <label for="ruleActionSelect">Rule Action</label>
+              <select id="ruleActionSelect">
+                <option value="hide">Hide matching videos</option>
+                <option value="keep">Always keep (exception)</option>
+              </select>
+            </div>
+            <div class="field">
+              <label for="ruleNameInput">Rule Name (optional)</label>
+              <input type="text" id="ruleNameInput" placeholder="e.g. Always keep full episodes" />
+            </div>
           </div>
 
           <!-- Channel Section -->
@@ -137,7 +157,44 @@
             </div>
           </div>
 
+          <!-- Video Status Section -->
+          <div class="editor-section" id="statusSection">
+            <div class="section-label">Video Status / Badges</div>
+            <div class="row-3">
+              <div class="field">
+                <label for="statusWatchedSelect">Watched</label>
+                <select id="statusWatchedSelect">
+                  <option value="any">Any</option>
+                  <option value="watched_90">Watched (≥ 90%)</option>
+                  <option value="watched_any">Started (&gt; 0%)</option>
+                  <option value="unwatched">Unwatched</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="statusMembersSelect">Members-only</label>
+                <select id="statusMembersSelect">
+                  <option value="any">Any</option>
+                  <option value="only">Members-only</option>
+                  <option value="exclude">Not members</option>
+                </select>
+              </div>
+              <div class="field">
+                <label for="statusUpcomingSelect">Upcoming</label>
+                <select id="statusUpcomingSelect">
+                  <option value="any">Any</option>
+                  <option value="only">Upcoming only</option>
+                  <option value="exclude">Not upcoming</option>
+                </select>
+              </div>
+            </div>
+          </div>
+
           <div class="form-error hidden" id="ruleFormError"></div>
+
+          <div class="rule-preview-box" id="rulePreviewBox">
+            <div class="rule-preview-summary" id="rulePreviewSummary"></div>
+            <div class="rule-preview-list" id="rulePreviewList"></div>
+          </div>
 
           <div class="editor-footer">
             <button type="button" id="cancelRuleBtn" class="btn btn-ghost">Cancel</button>
@@ -161,6 +218,7 @@
             <button type="button" id="clearHiddenBtn" class="btn btn-danger btn-sm">Clear All</button>
           </div>
         </div>
+        <div class="hidden-notice hidden" id="hiddenNotice"></div>
         <div id="hiddenList" class="list-stack"></div>
       </section>
 
@@ -174,6 +232,16 @@
               <option value="dom">Hide visually on page only (CSS)</option>
             </select>
           </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsDryRunMode" />
+            <span>Preview / Dry-run mode (highlight matches instead of hiding)</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsHideShortsShelf" />
+            <span>Hide Shorts shelf on Subscriptions feed</span>
+          </label>
 
           <label class="checkbox-row">
             <input type="checkbox" id="settingsCollapseNative" />
@@ -217,7 +285,7 @@
 
           <label class="checkbox-row">
             <input type="checkbox" id="settingsMenuCopyHandle" />
-            <span>Show "Copy channel @handle"</span>
+            <span>Show "Copy channel" (without @)</span>
           </label>
 
           <label class="checkbox-row">

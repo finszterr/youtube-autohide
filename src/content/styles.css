@@ -1,3 +1,32 @@
 .yt-autohide-hidden {
   display: none !important;
 }
+
+.yt-autohide-preview-match {
+  outline: 2px dashed #f59e0b !important;
+  outline-offset: 2px !important;
+  border-radius: 12px !important;
+  position: relative !important;
+}
+
+.yt-autohide-preview-badge {
+  position: absolute;
+  top: 6px;
+  left: 6px;
+  z-index: 50;
+  max-width: calc(100% - 16px);
+  background: rgba(24, 24, 29, 0.94);
+  color: #fde68a;
+  border: 1px solid #f59e0b;
+  border-radius: 6px;
+  padding: 3px 7px;
+  font-family: Roboto, Arial, sans-serif;
+  font-size: 11px;
+  font-weight: 600;
+  line-height: 1.3;
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  pointer-events: none;
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.45);
+}

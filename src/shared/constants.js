@@ -19,6 +19,8 @@
     hideMode: 'native', // 'native' (click ⋮ -> Hide) | 'dom' (CSS hide only)
     collapseNativePlaceholder: false,
     customHideLabels: '',
+    dryRunMode: false,
+    hideShortsShelf: false,
     menuShowCopyTitle: true,
     menuShowCopyHandle: true,
     menuShowCreateFilter: true
@@ -33,6 +35,7 @@
     return {
       id: overrides.id || generateId('rule'),
       name: overrides.name || '',
+      action: overrides.action === 'keep' ? 'keep' : 'hide',
       enabled: overrides.enabled !== undefined ? Boolean(overrides.enabled) : true,
       createdAt: overrides.createdAt || Date.now(),
       channel: {
@@ -53,6 +56,12 @@
         maxSeconds: null,
         includeShorts: false,
         ...(overrides.length || {})
+      },
+      status: {
+        watched: 'any',
+        membersOnly: 'any',
+        upcoming: 'any',
+        ...(overrides.status || {})
       }
     };
   }

@@ -56,12 +56,22 @@
     return false;
   }
 
+  function hasActiveStatusRule(statusRule) {
+    if (!statusRule) return false;
+    return Boolean(
+      (statusRule.watched && statusRule.watched !== 'any') ||
+        (statusRule.membersOnly && statusRule.membersOnly !== 'any') ||
+        (statusRule.upcoming && statusRule.upcoming !== 'any')
+    );
+  }
+
   function isRuleConfigured(rule) {
     if (!rule) return false;
     return (
       hasActiveChannelRule(rule.channel) ||
       hasActiveTitleConditions(rule.titleConditions) ||
-      hasActiveLengthRule(rule.length)
+      hasActiveLengthRule(rule.length) ||
+      hasActiveStatusRule(rule.status)
     );
   }
 
@@ -149,6 +159,31 @@
     return true;
   }
 
+  function evaluateStatusRule(video, statusRule) {
+    if (!hasActiveStatusRule(statusRule)) return true;
+
+    const pct =
+      video.watchedPercent !== undefined && video.watchedPercent !== null
+        ? Number(video.watchedPercent)
+        : null;
+
+    if (statusRule.watched === 'watched_90') {
+      if (pct === null || pct < 90) return false;
+    } else if (statusRule.watched === 'watched_any') {
+      if (pct === null || pct <= 0) return false;
+    } else if (statusRule.watched === 'unwatched') {
+      if (pct !== null && pct > 0) return false;
+    }
+
+    if (statusRule.membersOnly === 'only' && !video.isMembersOnly) return false;
+    if (statusRule.membersOnly === 'exclude' && video.isMembersOnly) return false;
+
+    if (statusRule.upcoming === 'only' && !video.isUpcoming) return false;
+    if (statusRule.upcoming === 'exclude' && video.isUpcoming) return false;
+
+    return true;
+  }
+
   function summarizeRule(rule) {
     if (!rule) return '';
     const parts = [];
@@ -198,6 +233,19 @@
       }
     }
 
+    if (hasActiveStatusRule(rule.status)) {
+      const st = rule.status;
+      if (st.watched === 'watched_90') parts.push('Watched (≥ 90%)');
+      else if (st.watched === 'watched_any') parts.push('Started watching');
+      else if (st.watched === 'unwatched') parts.push('Unwatched');
+
+      if (st.membersOnly === 'only') parts.push('Members-only');
+      else if (st.membersOnly === 'exclude') parts.push('Not members-only');
+
+      if (st.upcoming === 'only') parts.push('Upcoming / Premiere');
+      else if (st.upcoming === 'exclude') parts.push('Not upcoming');
+    }
+
     return parts.join(' AND ') || 'Empty rule';
   }
 
@@ -214,6 +262,9 @@
     const lengthOk = evaluateLengthRule(video, rule.length);
     if (!lengthOk) return { matched: false, reason: '' };
 
+    const statusOk = evaluateStatusRule(video, rule.status);
+    if (!statusOk) return { matched: false, reason: '' };
+
     const summary = summarizeRule(rule);
     const label = rule.name && rule.name.trim() ? `${rule.name.trim()} (${summary})` : summary;
     return { matched: true, reason: label };
@@ -228,6 +279,20 @@
       return { action: 'keep', whitelisted: true, reason: 'Restored by user' };
     }
 
+    // Evaluate explicit "Always Keep" (exception) rules before stored history and hide rules.
+    for (const rule of rules) {
+      if (!rule || rule.action !== 'keep') continue;
+      const res = evaluateRule(video, rule);
+      if (res.matched) {
+        return {
+          action: 'keep',
+          keptByRule: true,
+          rule,
+          reason: `Always keep: ${res.reason}`
+        };
+      }
+    }
+
     if (rehideStored && video.videoId && hiddenIds.has(video.videoId)) {
       return {
         action: 'hide',
@@ -238,6 +303,7 @@
     }
 
     for (const rule of rules) {
+      if (rule && rule.action === 'keep') continue;
       const res = evaluateRule(video, rule);
       if (res.matched) {
         return {
@@ -252,16 +318,35 @@
     return { action: 'keep', reason: '' };
   }
 
+  function previewRuleMatches(rule, videos = []) {
+    if (!rule || !isRuleConfigured(rule)) {
+      return { configured: false, total: videos.length, matches: [] };
+    }
+    const testableRule = { ...rule, enabled: true };
+    const matches = [];
+    for (const video of videos) {
+      if (!video) continue;
+      const res = evaluateRule(video, testableRule);
+      if (res.matched) {
+        matches.push(video);
+      }
+    }
+    return { configured: true, total: videos.length, matches };
+  }
+
   const exported = {
     hasActiveChannelRule,
     hasActiveTitleConditions,
     hasActiveLengthRule,
+    hasActiveStatusRule,
     isRuleConfigured,
     evaluateChannelRule,
     evaluateTitleRule,
     evaluateLengthRule,
+    evaluateStatusRule,
     evaluateRule,
     evaluateVideo,
+    previewRuleMatches,
     summarizeRule
   };
 

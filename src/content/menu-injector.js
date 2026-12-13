@@ -222,15 +222,16 @@
     }
 
     if (showCopyHandle) {
-      const handleVal = video.channelHandle || video.channelName || '';
+      const rawChannel = video.channelHandle || video.channelName || '';
+      const cleanChannel = rawChannel.replace(/^@+/, '').trim();
       section.appendChild(
-        makeItem('Copy channel @handle', 'at', async () => {
-          if (!handleVal) {
-            showToast('No channel @handle found on this card');
+        makeItem('Copy channel', 'at', async () => {
+          if (!cleanChannel) {
+            showToast('No channel name found on this card');
             return;
           }
-          const ok = await copyToClipboard(handleVal);
-          showToast(ok ? `Copied: ${handleVal}` : 'Could not copy @handle');
+          const ok = await copyToClipboard(cleanChannel);
+          showToast(ok ? `Copied channel: ${cleanChannel}` : 'Could not copy channel');
         })
       );
     }
@@ -238,7 +239,8 @@
     if (showCreateFilter) {
       section.appendChild(
         makeItem('Create AutoHide filter…', 'filter', () => {
-          openCreateFilterModal(video, handlers.onFilterSaved);
+          const samples = typeof handlers.getSamples === 'function' ? handlers.getSamples() : [];
+          openCreateFilterModal(video, handlers.onFilterSaved, samples);
         })
       );
     }
@@ -247,7 +249,7 @@
     return true;
   }
 
-  function openCreateFilterModal(video, onFilterSaved) {
+  function openCreateFilterModal(video, onFilterSaved, scannedSamples = []) {
     const existing = document.getElementById(MODAL_HOST_ID);
     if (existing) existing.remove();
 
@@ -413,6 +415,16 @@
         font-size: 12px;
         margin-bottom: 10px;
       }
+      .preview-pill {
+        background: rgba(245, 158, 11, 0.1);
+        border: 1px solid rgba(245, 158, 11, 0.3);
+        color: #fde68a;
+        padding: 6px 9px;
+        border-radius: 7px;
+        font-size: 11.5px;
+        font-weight: 600;
+        margin-bottom: 10px;
+      }
       .footer {
         display: flex;
         justify-content: flex-end;
@@ -470,6 +482,25 @@
     closeBtn.textContent = '✕';
     header.append(h2, closeBtn);
 
+    const topRow = document.createElement('div');
+    topRow.className = 'row-2';
+
+    const actionField = document.createElement('div');
+    actionField.className = 'field';
+    const actionLabel = document.createElement('label');
+    actionLabel.textContent = 'Action';
+    const actionSelect = document.createElement('select');
+    [
+      ['hide', 'Hide matching videos'],
+      ['keep', 'Always keep (exception)']
+    ].forEach(([val, txt]) => {
+      const opt = document.createElement('option');
+      opt.value = val;
+      opt.textContent = txt;
+      actionSelect.appendChild(opt);
+    });
+    actionField.append(actionLabel, actionSelect);
+
     const nameField = document.createElement('div');
     nameField.className = 'field';
     const nameLabel = document.createElement('label');
@@ -478,6 +509,8 @@
     nameInput.type = 'text';
     nameInput.placeholder = 'e.g. Hide short clips from this channel';
     nameField.append(nameLabel, nameInput);
+
+    topRow.append(actionField, nameField);
 
     // Restore removed sections bar
     const restoreRow = document.createElement('div');
@@ -634,6 +667,12 @@
     const errorBox = document.createElement('div');
     errorBox.className = 'error hidden';
 
+    const previewPill = document.createElement('div');
+    previewPill.className = 'preview-pill';
+    if (!Array.isArray(scannedSamples) || scannedSamples.length === 0) {
+      previewPill.classList.add('hidden');
+    }
+
     const footer = document.createElement('div');
     footer.className = 'footer';
     const cancelBtn = document.createElement('button');
@@ -645,6 +684,49 @@
     saveBtn.className = 'btn btn-primary';
     saveBtn.textContent = 'Save Filter';
     footer.append(cancelBtn, saveBtn);
+
+    function buildDraftRule() {
+      const channelValues = state.hasChannel ? YT.splitChannelInput(chInput.value) : [];
+      const titleVal = state.hasTitle ? tiInput.value.trim() : '';
+      let lengthObj = { mode: 'any', minSeconds: null, maxSeconds: null, includeShorts: false };
+      if (state.hasLength) {
+        const lm = lenMode.value;
+        lengthObj = {
+          mode: lm,
+          minSeconds: lm === 'gt' || lm === 'between' ? YT.parseDurationSeconds(lenMinInput.value) : null,
+          maxSeconds: lm === 'lt' || lm === 'between' ? YT.parseDurationSeconds(lenMaxInput.value) : null,
+          includeShorts: false
+        };
+      }
+      return YT.createDefaultRule({
+        action: actionSelect.value === 'keep' ? 'keep' : 'hide',
+        name: nameInput.value.trim(),
+        channel: {
+          mode: state.hasChannel ? chMode.value : 'any',
+          values: channelValues
+        },
+        titleConditions:
+          state.hasTitle && titleVal
+            ? [{ mode: tiMode.value, value: titleVal, caseSensitive: state.caseSensitive }]
+            : [],
+        length: lengthObj
+      });
+    }
+
+    function updateModalPreview() {
+      if (!Array.isArray(scannedSamples) || scannedSamples.length === 0 || !YT.previewRuleMatches) {
+        previewPill.classList.add('hidden');
+        return;
+      }
+      previewPill.classList.remove('hidden');
+      const draft = buildDraftRule();
+      const res = YT.previewRuleMatches(draft, scannedSamples);
+      if (!res.configured) {
+        previewPill.textContent = 'Add a criterion above to preview matching videos.';
+      } else {
+        previewPill.textContent = `Preview: matches ${res.matches.length} of ${res.total} scanned videos on this page`;
+      }
+    }
 
     function syncVisibility() {
       channelSec.classList.toggle('hidden', !state.hasChannel);
@@ -686,7 +768,15 @@
         restoreRow.appendChild(b);
       }
       restoreRow.classList.toggle('hidden', restoreRow.children.length === 0);
+      updateModalPreview();
     }
+
+    [actionSelect, chMode, chInput, tiMode, tiInput, lenMode, lenMinInput, lenMaxInput].forEach((el) => {
+      el.addEventListener('input', updateModalPreview);
+      el.addEventListener('change', updateModalPreview);
+    });
+    tiCase.addEventListener('click', updateModalPreview);
+    updateModalPreview();
 
     chRemove.addEventListener('click', () => {
       state.hasChannel = false;
@@ -704,8 +794,20 @@
     const closeModal = () => host.remove();
     closeBtn.addEventListener('click', closeModal);
     cancelBtn.addEventListener('click', closeModal);
+    // A click outside the dialog only closes it after confirmation, so a stray click
+    // doesn't throw away the rule being edited. A press that starts inside the dialog
+    // (e.g. selecting text and releasing outside) never counts as an outside click.
+    let pressStartedOnBackdrop = false;
+    backdrop.addEventListener('mousedown', (e) => {
+      pressStartedOnBackdrop = e.target === backdrop;
+    });
     backdrop.addEventListener('click', (e) => {
-      if (e.target === backdrop) closeModal();
+      const outside = e.target === backdrop && pressStartedOnBackdrop;
+      pressStartedOnBackdrop = false;
+      if (!outside) return;
+      if (window.confirm('Close without saving? Your changes to this filter will be lost.')) {
+        closeModal();
+      }
     });
 
     modal.addEventListener('submit', async (e) => {
@@ -767,6 +869,7 @@
       }
 
       const rule = YT.createDefaultRule({
+        action: actionSelect.value === 'keep' ? 'keep' : 'hide',
         name: nameInput.value.trim(),
         channel: {
           mode: state.hasChannel ? chMode.value : 'any',
@@ -784,6 +887,11 @@
         return;
       }
 
+      // Creating a hide rule from this video's own menu means the user wants it hidden,
+      // so lift an earlier "restore" exemption that would otherwise block every rule.
+      if (rule.action === 'hide' && video && video.videoId && YT.unwhitelistVideo) {
+        await YT.unwhitelistVideo(video.videoId);
+      }
       const existingFilters = await YT.getFilters();
       await YT.saveFilters([rule, ...existingFilters]);
       closeModal();
@@ -795,11 +903,12 @@
 
     modal.append(
       header,
-      nameField,
+      topRow,
       restoreRow,
       channelSec,
       titleSec,
       lengthSec,
+      previewPill,
       errorBox,
       footer
     );
@@ -810,6 +919,7 @@
 
   const exported = {
     MENU_SECTION_ATTR,
+    showToast,
     removeInjectedMenu,
     injectCustomMenuItems,
     openCreateFilterModal

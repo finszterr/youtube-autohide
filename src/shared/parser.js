@@ -1,13 +1,29 @@
 (function (root) {
   'use strict';
 
-  const LIVE_KEYWORDS = /^(live|live now|premiere|premiering|upcoming|streamed)$/i;
+  const LIVE_ONLY_KEYWORDS = /^(live|live now|streamed|élő|élőben)$/i;
+  const UPCOMING_KEYWORDS = /^(upcoming|premiere|premiering|scheduled|hamarosan|premier)$/i;
+  const LIVE_KEYWORDS = /^(live|live now|premiere|premiering|upcoming|streamed|élő|élőben|hamarosan|premier)$/i;
+
+  function isUpcomingIndicator(text) {
+    if (!text || typeof text !== 'string') return false;
+    const cleaned = text.trim();
+    if (!cleaned) return false;
+    return UPCOMING_KEYWORDS.test(cleaned);
+  }
+
+  function isStrictLiveIndicator(text) {
+    if (!text || typeof text !== 'string') return false;
+    const cleaned = text.trim();
+    if (!cleaned || isUpcomingIndicator(cleaned)) return false;
+    return LIVE_ONLY_KEYWORDS.test(cleaned);
+  }
 
   function isLiveIndicator(text) {
     if (!text || typeof text !== 'string') return false;
     const cleaned = text.trim();
     if (!cleaned) return false;
-    return LIVE_KEYWORDS.test(cleaned) || /\b(live now|premiere)\b/i.test(cleaned);
+    return LIVE_KEYWORDS.test(cleaned);
   }
 
   /**
@@ -103,9 +119,22 @@
     return '';
   }
 
-  function normalizeText(str) {
+  // Invisible characters YouTube sometimes embeds in titles/names (zero-width, soft hyphen, BOM).
+  const INVISIBLE_CHARS = /[\u00AD\u200B-\u200D\u2060\uFEFF]/g;
+
+  /**
+   * Canonicalizes text for comparison: Unicode NFC (so "é" typed as one code point equals
+   * "e" + combining accent), strips invisible characters and collapses all whitespace
+   * (including non-breaking spaces) to single spaces. Case is preserved.
+   */
+  function canonicalizeText(str) {
     if (!str || typeof str !== 'string') return '';
-    return str.trim().replace(/\s+/g, ' ').toLowerCase();
+    const composed = typeof str.normalize === 'function' ? str.normalize('NFC') : str;
+    return composed.replace(INVISIBLE_CHARS, '').replace(/\s+/g, ' ').trim();
+  }
+
+  function normalizeText(str) {
+    return canonicalizeText(str).toLowerCase();
   }
 
   function normalizeChannelValue(str) {
@@ -145,8 +174,9 @@
 
   function matchTitleCondition(title, condition) {
     if (!condition || !condition.value) return true;
-    const rawTitle = typeof title === 'string' ? title : '';
-    const rawPattern = String(condition.value);
+    const rawTitle = canonicalizeText(typeof title === 'string' ? title : '');
+    const rawPattern =
+      condition.mode === 'regex' ? String(condition.value) : canonicalizeText(String(condition.value));
     const caseSensitive = Boolean(condition.caseSensitive);
 
     const hay = caseSensitive ? rawTitle : rawTitle.toLowerCase();
@@ -178,10 +208,13 @@
   }
 
   const exported = {
+    isUpcomingIndicator,
+    isStrictLiveIndicator,
     isLiveIndicator,
     parseDurationSeconds,
     formatDuration,
     extractVideoId,
+    canonicalizeText,
     normalizeText,
     normalizeChannelValue,
     extractHandleFromUrl,
