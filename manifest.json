@@ -1,0 +1,45 @@
+{
+  "manifest_version": 3,
+  "name": "YouTube Subscriptions AutoHide",
+  "version": "1.0.0",
+  "description": "Automatically hide videos on youtube.com/feed/subscriptions using channel, title, and video length filters, with hidden video history.",
+  "permissions": [
+    "storage",
+    "unlimitedStorage",
+    "activeTab"
+  ],
+  "icons": {
+    "16": "icons/icon16.png",
+    "48": "icons/icon48.png",
+    "128": "icons/icon128.png"
+  },
+  "action": {
+    "default_popup": "src/popup/popup.html",
+    "default_title": "YouTube Subscriptions AutoHide",
+    "default_icon": {
+      "16": "icons/icon16.png",
+      "48": "icons/icon48.png",
+      "128": "icons/icon128.png"
+    }
+  },
+  "content_scripts": [
+    {
+      "matches": [
+        "https://www.youtube.com/*"
+      ],
+      "css": [
+        "src/content/styles.css"
+      ],
+      "js": [
+        "src/shared/constants.js",
+        "src/shared/parser.js",
+        "src/shared/filter-engine.js",
+        "src/shared/storage.js",
+        "src/content/extractor.js",
+        "src/content/menu-injector.js",
+        "src/content/content.js"
+      ],
+      "run_at": "document_idle"
+    }
+  ]
+}

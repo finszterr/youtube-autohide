@@ -1,0 +1,261 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>YouTube Subscriptions AutoHide</title>
+  <link rel="stylesheet" href="popup.css" />
+</head>
+<body>
+  <div class="app">
+    <header class="header">
+      <div class="brand">
+        <img src="../../icons/icon48.png" alt="" class="logo" />
+        <div>
+          <h1 class="title">YT AutoHide</h1>
+          <p class="subtitle">Subscriptions Feed Filter</p>
+        </div>
+      </div>
+      <label class="switch" title="Enable or pause auto-hiding">
+        <input type="checkbox" id="masterEnabled" />
+        <span class="slider"></span>
+      </label>
+    </header>
+
+    <div class="status-bar" id="statusBar">
+      <span class="status-text" id="statusText">Checking active tab…</span>
+      <div class="status-actions" id="statusActions"></div>
+    </div>
+
+    <div class="scan-drawer hidden" id="scanDrawer">
+      <div class="scan-drawer-header">
+        <span>Scanned Videos (top-to-bottom)</span>
+        <button type="button" id="closeScanDrawerBtn" class="btn-icon">✕</button>
+      </div>
+      <div id="scanSamplesList" class="scan-samples-list"></div>
+    </div>
+
+    <nav class="tabs" role="tablist">
+      <button class="tab active" data-tab="filters" role="tab" aria-selected="true">
+        Filters <span class="badge" id="filtersCountBadge">0</span>
+      </button>
+      <button class="tab" data-tab="hidden" role="tab" aria-selected="false">
+        Hidden <span class="badge" id="hiddenCountBadge">0</span>
+      </button>
+      <button class="tab" data-tab="settings" role="tab" aria-selected="false">
+        Settings
+      </button>
+    </nav>
+
+    <main class="content">
+      <!-- FILTERS TAB -->
+      <section id="tab-filters" class="tab-panel active">
+        <div class="quick-limit-bar">
+          <label for="quickMaxVideos" class="quick-limit-label">
+            Stop after inspecting
+          </label>
+          <div class="quick-limit-input-wrap">
+            <input type="number" id="quickMaxVideos" min="1" max="1000" value="30" />
+            <span class="unit">videos</span>
+          </div>
+        </div>
+
+        <div class="quick-add-row" id="quickAddRow">
+          <button type="button" class="btn btn-primary btn-sm" data-preset="channel">+ Channel</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-preset="title">+ Title</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-preset="length">+ Length</button>
+          <button type="button" class="btn btn-secondary btn-sm" data-preset="combined">+ Combined</button>
+        </div>
+
+        <form id="ruleForm" class="card rule-editor hidden" autocomplete="off">
+          <div class="editor-header">
+            <h2 id="editorTitle">New Filter Rule</h2>
+            <button type="button" id="cancelEditBtn" class="btn-icon" title="Close">✕</button>
+          </div>
+
+          <div class="field">
+            <label for="ruleNameInput">Rule Name (optional)</label>
+            <input type="text" id="ruleNameInput" placeholder="e.g. Hide short clips from News" />
+          </div>
+
+          <!-- Channel Section -->
+          <div class="editor-section" id="channelSection">
+            <div class="section-label">Channel Filter</div>
+            <div class="row-2">
+              <select id="channelModeSelect">
+                <option value="any">Any channel</option>
+                <option value="is">Channel is</option>
+                <option value="is_not">Channel is not</option>
+                <option value="contains">Channel contains</option>
+                <option value="not_contains">Channel does not contain</option>
+              </select>
+              <input
+                type="text"
+                id="channelValuesInput"
+                placeholder="Name or @handle (comma-separated)"
+              />
+            </div>
+          </div>
+
+          <!-- Title Section -->
+          <div class="editor-section" id="titleSection">
+            <div class="section-label-row">
+              <span class="section-label">Video Title Conditions (all must match)</span>
+              <button type="button" id="addTitleCondBtn" class="btn-link">+ Add condition</button>
+            </div>
+            <div id="titleConditionsList" class="title-cond-list"></div>
+          </div>
+
+          <!-- Length Section -->
+          <div class="editor-section" id="lengthSection">
+            <div class="section-label">Video Length Filter</div>
+            <select id="lengthModeSelect">
+              <option value="any">Any length</option>
+              <option value="lt">Shorter than (&lt;)</option>
+              <option value="gt">Longer than (&gt;)</option>
+              <option value="between">Between (min – max)</option>
+              <option value="is_short">YouTube Shorts only</option>
+              <option value="is_live">Livestreams / Premieres only</option>
+            </select>
+
+            <div class="row-2 mt-6 hidden" id="lengthInputsRow">
+              <div class="field hidden" id="lengthMinWrap">
+                <label for="lengthMinInput">Min length</label>
+                <input type="text" id="lengthMinInput" placeholder="e.g. 5:00 or 5m" />
+              </div>
+              <div class="field hidden" id="lengthMaxWrap">
+                <label for="lengthMaxInput">Max length</label>
+                <input type="text" id="lengthMaxInput" placeholder="e.g. 1:00 or 60s" />
+              </div>
+            </div>
+            <label class="checkbox-row mt-6 hidden" id="includeShortsWrap">
+              <input type="checkbox" id="includeShortsInput" />
+              <span>Treat Shorts without duration badge as ≤ 60s</span>
+            </label>
+            <div class="hint hidden" id="lengthHint">
+              Formats: <code>mm:ss</code>, <code>hh:mm:ss</code>, <code>5m</code>, <code>90s</code>, or seconds.
+            </div>
+          </div>
+
+          <div class="form-error hidden" id="ruleFormError"></div>
+
+          <div class="editor-footer">
+            <button type="button" id="cancelRuleBtn" class="btn btn-ghost">Cancel</button>
+            <button type="submit" class="btn btn-primary" id="saveRuleBtn">Save Filter</button>
+          </div>
+        </form>
+
+        <div id="rulesList" class="list-stack"></div>
+      </section>
+
+      <!-- HIDDEN VIDEOS TAB -->
+      <section id="tab-hidden" class="tab-panel">
+        <div class="hidden-toolbar">
+          <input
+            type="search"
+            id="hiddenSearchInput"
+            placeholder="Search hidden title, channel, or rule…"
+          />
+          <div class="toolbar-actions">
+            <button type="button" id="exportHiddenBtn" class="btn btn-secondary btn-sm">Export</button>
+            <button type="button" id="clearHiddenBtn" class="btn btn-danger btn-sm">Clear All</button>
+          </div>
+        </div>
+        <div id="hiddenList" class="list-stack"></div>
+      </section>
+
+      <!-- SETTINGS TAB -->
+      <section id="tab-settings" class="tab-panel">
+        <div class="card settings-card">
+          <div class="field">
+            <label for="settingsHideMode">Hide action mode</label>
+            <select id="settingsHideMode">
+              <option value="native">Real YouTube Hide (clicks ⋮ → Hide)</option>
+              <option value="dom">Hide visually on page only (CSS)</option>
+            </select>
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsCollapseNative" />
+            <span>Also collapse YouTube's "Video hidden" box after hiding</span>
+          </label>
+
+          <div class="field">
+            <label for="settingsCustomHideLabels">Custom "Hide" menu text (optional, comma-separated)</label>
+            <input type="text" id="settingsCustomHideLabels" placeholder="e.g. Hide, Elrejtés" />
+          </div>
+
+          <div class="field">
+            <label for="settingsMaxVideos">Max videos to inspect before stopping (default 30)</label>
+            <input type="number" id="settingsMaxVideos" min="1" max="1000" value="30" />
+          </div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsAutoScroll" />
+            <span>Auto-scroll if fewer than limit videos are loaded</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsRehideStored" />
+            <span>Automatically re-hide previously hidden videos on revisit</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsShowBanner" />
+            <span>Show floating status pill on Subscriptions page</span>
+          </label>
+        </div>
+
+        <div class="card settings-card">
+          <div class="setting-title">YouTube Three-Dot (⋮) Menu</div>
+          <div class="setting-desc">Choose which actions appear inside YouTube's three-dot video menu.</div>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsMenuCopyTitle" />
+            <span>Show "Copy video title"</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsMenuCopyHandle" />
+            <span>Show "Copy channel @handle"</span>
+          </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsMenuCreateFilter" />
+            <span>Show "Create AutoHide filter…"</span>
+          </label>
+        </div>
+
+        <div class="card settings-card">
+          <div class="setting-row-between">
+            <div>
+              <div class="setting-title">Restored / Whitelisted Videos</div>
+              <div class="setting-desc" id="whitelistCountText">0 videos restored</div>
+            </div>
+            <button type="button" id="clearWhitelistBtn" class="btn btn-secondary btn-sm">Clear</button>
+          </div>
+        </div>
+
+        <div class="card settings-card">
+          <div class="setting-title">Backup Filters &amp; Settings</div>
+          <div class="setting-desc">Export or import your filter rules and preferences as JSON.</div>
+          <div class="row-2 mt-8">
+            <button type="button" id="exportConfigBtn" class="btn btn-secondary btn-sm">Export Config</button>
+            <label class="btn btn-secondary btn-sm file-btn">
+              Import Config
+              <input type="file" id="importConfigInput" accept="application/json,.json" hidden />
+            </label>
+          </div>
+          <div class="hint mt-6 hidden" id="settingsFeedback"></div>
+        </div>
+      </section>
+    </main>
+  </div>
+
+  <script src="../shared/constants.js"></script>
+  <script src="../shared/parser.js"></script>
+  <script src="../shared/filter-engine.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="popup.js"></script>
+</body>
+</html>

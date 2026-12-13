@@ -1,0 +1,84 @@
+'use strict';
+
+const test = require('node:test');
+const assert = require('node:assert/strict');
+const parser = require('../src/shared/parser.js');
+
+test('parseDurationSeconds handles clock, unit, numeric, and live/shorts strings', () => {
+  assert.equal(parser.parseDurationSeconds('0:45'), 45);
+  assert.equal(parser.parseDurationSeconds('12:34'), 754);
+  assert.equal(parser.parseDurationSeconds('1:02:03'), 3723);
+  assert.equal(parser.parseDurationSeconds('1:00:00:00'), 86400);
+  assert.equal(parser.parseDurationSeconds('5m'), 300);
+  assert.equal(parser.parseDurationSeconds('1h 2m 3s'), 3723);
+  assert.equal(parser.parseDurationSeconds('90s'), 90);
+  assert.equal(parser.parseDurationSeconds('90'), 90);
+  assert.equal(parser.parseDurationSeconds('LIVE'), null);
+  assert.equal(parser.parseDurationSeconds('Premiere'), null);
+  assert.equal(parser.parseDurationSeconds('SHORTS'), null);
+  assert.equal(parser.parseDurationSeconds(''), null);
+  assert.equal(parser.parseDurationSeconds(null), null);
+});
+
+test('formatDuration formats seconds to mm:ss or h:mm:ss', () => {
+  assert.equal(parser.formatDuration(45), '0:45');
+  assert.equal(parser.formatDuration(754), '12:34');
+  assert.equal(parser.formatDuration(3723), '1:02:03');
+  assert.equal(parser.formatDuration(null), '');
+});
+
+test('extractVideoId handles watch, shorts, live, and youtu.be URLs', () => {
+  assert.equal(parser.extractVideoId('/watch?v=dQw4w9WgXcQ&pp=ygU'), 'dQw4w9WgXcQ');
+  assert.equal(parser.extractVideoId('https://www.youtube.com/watch?v=abc123XYZ'), 'abc123XYZ');
+  assert.equal(parser.extractVideoId('/shorts/shortId99?feature=share'), 'shortId99');
+  assert.equal(parser.extractVideoId('/live/liveId123'), 'liveId123');
+  assert.equal(parser.extractVideoId('https://youtu.be/xyz987'), 'xyz987');
+  assert.equal(parser.extractVideoId('/@mkbhd'), '');
+});
+
+test('splitChannelInput deduplicates and trims comma/newline separated values', () => {
+  assert.deepEqual(
+    parser.splitChannelInput('MKBHD, @mkbhd, Linus Tech Tips\nveritasium'),
+    ['MKBHD', 'Linus Tech Tips', 'veritasium']
+  );
+  assert.deepEqual(parser.splitChannelInput(''), []);
+});
+
+test('matchTitleCondition supports all modes and invalid regex safely', () => {
+  assert.equal(
+    parser.matchTitleCondition('My Honest Review of Phone', { mode: 'contains', value: 'review' }),
+    true
+  );
+  assert.equal(
+    parser.matchTitleCondition('My Honest Review of Phone', {
+      mode: 'contains',
+      value: 'review',
+      caseSensitive: true
+    }),
+    false
+  );
+  assert.equal(
+    parser.matchTitleCondition('My Honest Review', { mode: 'not_contains', value: 'spoiler' }),
+    true
+  );
+  assert.equal(
+    parser.matchTitleCondition('Trailer: New Game', { mode: 'starts_with', value: 'trailer' }),
+    true
+  );
+  assert.equal(
+    parser.matchTitleCondition('Episode 12 (Final)', { mode: 'ends_with', value: '(final)' }),
+    true
+  );
+  assert.equal(
+    parser.matchTitleCondition('Exact Title', { mode: 'equals', value: 'exact title' }),
+    true
+  );
+  assert.equal(
+    parser.matchTitleCondition('EP #42 Highlight', { mode: 'regex', value: 'ep\\s+#\\d+' }),
+    true
+  );
+  assert.equal(
+    parser.matchTitleCondition('EP #42', { mode: 'regex', value: '[invalid(' }),
+    false
+  );
+});
