@@ -933,7 +933,7 @@
   // Listen to storage changes so popup edits take effect immediately on open tabs.
   if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener(async (changes, areaName) => {
-      if (areaName !== 'local' || !isAlive()) return;
+      if ((areaName !== 'local' && areaName !== 'sync') || !isAlive()) return;
       await loadExtensionState();
       if (!isSubscriptionsPage()) return;
 

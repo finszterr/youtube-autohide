@@ -668,6 +668,17 @@ select:focus {
   word-break: break-word;
 }
 
+.rule-stats {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.rule-stats.is-zero {
+  font-style: italic;
+  opacity: 0.75;
+}
+
 .rule-actions {
   display: flex;
   align-items: center;

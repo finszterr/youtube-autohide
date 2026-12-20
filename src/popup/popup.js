@@ -70,6 +70,7 @@
     hiddenNotice: document.getElementById('hiddenNotice'),
     hiddenList: document.getElementById('hiddenList'),
     settingsMaxVideos: document.getElementById('settingsMaxVideos'),
+    settingsHistoryLimit: document.getElementById('settingsHistoryLimit'),
     settingsHideMode: document.getElementById('settingsHideMode'),
     settingsDryRunMode: document.getElementById('settingsDryRunMode'),
     settingsHideShortsShelf: document.getElementById('settingsHideShortsShelf'),
@@ -256,6 +257,7 @@
     els.quickDryRun.checked = Boolean(s.dryRunMode);
     els.quickHideShortsShelf.checked = Boolean(s.hideShortsShelf);
     els.settingsMaxVideos.value = String(s.maxVideos);
+    els.settingsHistoryLimit.value = String(s.historyLimit);
     els.settingsHideMode.value = s.hideMode || 'native';
     els.settingsDryRunMode.checked = Boolean(s.dryRunMode);
     els.settingsHideShortsShelf.checked = Boolean(s.hideShortsShelf);
@@ -688,6 +690,19 @@
 
       info.append(title, sub);
 
+      if (!isKeep) {
+        const stats = (appState.ruleStats || {})[rule.id];
+        const statsLine = document.createElement('div');
+        statsLine.className = 'rule-stats';
+        if (stats && stats.count > 0) {
+          statsLine.textContent = `Hid ${stats.count} video${stats.count === 1 ? '' : 's'} · last ${formatTimestamp(stats.lastHitAt)}`;
+        } else {
+          statsLine.textContent = 'Has not hidden anything yet';
+          statsLine.classList.add('is-zero');
+        }
+        info.appendChild(statsLine);
+      }
+
       const actions = document.createElement('div');
       actions.className = 'rule-actions';
 
@@ -724,6 +739,7 @@
       delBtn.addEventListener('click', async () => {
         const next = appState.filters.filter((r) => r.id !== rule.id);
         appState.filters = await YT.saveFilters(next);
+        appState.ruleStats = await YT.removeRuleStats(rule.id);
         renderHeaderAndSettings();
         renderRulesList();
       });
@@ -923,6 +939,18 @@
   els.quickMaxVideos.addEventListener('change', () => updateMaxVideos(els.quickMaxVideos.value));
   els.settingsMaxVideos.addEventListener('change', () => updateMaxVideos(els.settingsMaxVideos.value));
 
+  els.settingsHistoryLimit.addEventListener('change', async () => {
+    const num = parseInt(els.settingsHistoryLimit.value, 10);
+    if (!Number.isFinite(num)) {
+      els.settingsHistoryLimit.value = String(appState.settings.historyLimit);
+      return;
+    }
+    appState.settings = await YT.saveSettings({ historyLimit: num });
+    appState.hiddenVideos = await YT.getHiddenVideos();
+    renderHeaderAndSettings();
+    renderHiddenList();
+  });
+
   async function updateDryRunMode(nextVal) {
     appState.settings = await YT.saveSettings({ dryRunMode: Boolean(nextVal) });
     els.quickDryRun.checked = Boolean(appState.settings.dryRunMode);
@@ -1066,7 +1094,7 @@
   // Keep UI synchronized if content script records newly hidden videos while popup is open
   if (chrome.storage && chrome.storage.onChanged) {
     chrome.storage.onChanged.addListener((_changes, areaName) => {
-      if (areaName === 'local') {
+      if (areaName === 'local' || areaName === 'sync') {
         loadAndRender();
       }
     });

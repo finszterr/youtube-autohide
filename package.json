@@ -1,0 +1,12 @@
+{
+  "name": "youtube-subscriptions-autohide",
+  "version": "1.0.0",
+  "private": true,
+  "description": "Chrome extension that hides videos on the YouTube Subscriptions feed by channel, title, and length filters.",
+  "scripts": {
+    "test": "node --test \"tests/*.test.js\""
+  },
+  "engines": {
+    "node": ">=22"
+  }
+}

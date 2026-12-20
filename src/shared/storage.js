@@ -6,12 +6,39 @@
       ? require('./constants.js')
       : root.YTAutoHide;
 
-  const { STORAGE_KEYS, DEFAULT_SETTINGS } = constants;
+  const { STORAGE_KEYS, DEFAULT_SETTINGS, HISTORY_LIMIT_MIN, HISTORY_LIMIT_MAX } = constants;
 
-  function getStorageArea(customArea) {
-    if (customArea) return customArea;
+  /**
+   * Settings and filter rules live in chrome.storage.sync so they follow the user across
+   * Chrome profiles signed in to the same account. Everything else (history, whitelist,
+   * per-rule stats) is too large or too write-heavy for sync and stays in local.
+   */
+  const SYNCED_KEYS = new Set([STORAGE_KEYS.SETTINGS, STORAGE_KEYS.FILTERS]);
+
+  // chrome.storage.sync allows 8192 bytes per item (key + JSON value); keep a safety margin.
+  const SYNC_ITEM_BYTE_BUDGET = 7600;
+  const SYNC_CHUNK_START_CHARS = 6000;
+  const CHUNK_MARKER = '__ytahChunks';
+
+  // Set once a sync write fails (usually quota), so this page stops retrying on every read.
+  let syncWriteBroken = false;
+
+  function chunkKey(key, index) {
+    return `${key}__${index}`;
+  }
+
+  /**
+   * `customArea` is either one storage area used for every key (tests, old callers) or
+   * `{ local, sync }`. Without it the real chrome.storage areas are used.
+   */
+  function resolveAreas(customArea) {
+    if (customArea) {
+      if (typeof customArea.get === 'function') return { local: customArea, sync: null };
+      if (!customArea.local) throw new Error('A local storage area is required');
+      return { local: customArea.local, sync: customArea.sync || null };
+    }
     if (typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local) {
-      return chrome.storage.local;
+      return { local: chrome.storage.local, sync: chrome.storage.sync || null };
     }
     throw new Error('chrome.storage.local is not available');
   }
@@ -44,36 +71,172 @@
   async function runStorageOp(area, op) {
     if (!area && !isExtensionContextValid()) throw contextInvalidatedError();
     try {
-      return await op(getStorageArea(area));
+      return await op(resolveAreas(area));
     } catch (err) {
       if (isContextInvalidatedError(err)) throw contextInvalidatedError();
       throw err;
     }
   }
 
+  function utf8Length(str) {
+    return new TextEncoder().encode(str).length;
+  }
+
+  /** Split a JSON string into pieces that each fit one sync item under `key`. */
+  function splitForSync(json, key) {
+    const pieces = [];
+    let pos = 0;
+    while (pos < json.length) {
+      let size = Math.min(SYNC_CHUNK_START_CHARS, json.length - pos);
+      for (;;) {
+        // Never cut a surrogate pair in half: a lone surrogate may not survive storage.
+        const last = json.charCodeAt(pos + size - 1);
+        if (size > 1 && last >= 0xd800 && last <= 0xdbff) size -= 1;
+        const piece = json.slice(pos, pos + size);
+        const bytes = utf8Length(chunkKey(key, pieces.length)) + utf8Length(JSON.stringify(piece));
+        if (bytes <= SYNC_ITEM_BYTE_BUDGET || size <= 1) {
+          pieces.push(piece);
+          pos += size;
+          break;
+        }
+        size = Math.max(1, Math.floor((size * SYNC_ITEM_BYTE_BUDGET) / bytes) - 16);
+      }
+    }
+    return pieces;
+  }
+
+  /** Returns `{ found, value }` for a chunked key stored in sync. */
+  async function readSynced(sync, key) {
+    const res = await sync.get([key]);
+    const meta = res[key];
+    if (!meta || typeof meta !== 'object' || !Number.isInteger(meta[CHUNK_MARKER])) {
+      return { found: false };
+    }
+    const count = meta[CHUNK_MARKER];
+    if (count === 0) return { found: true, value: meta.empty };
+    const keys = Array.from({ length: count }, (_, i) => chunkKey(key, i));
+    const parts = await sync.get(keys);
+    if (keys.some((k) => typeof parts[k] !== 'string')) {
+      // A write from another device is still arriving; treat it as missing for now.
+      return { found: false };
+    }
+    try {
+      return { found: true, value: JSON.parse(keys.map((k) => parts[k]).join('')) };
+    } catch (_) {
+      return { found: false };
+    }
+  }
+
+  async function writeSynced(sync, key, value) {
+    const json = JSON.stringify(value === undefined ? null : value);
+    const pieces = splitForSync(json, key);
+    const prev = await sync.get([key]);
+    const prevCount =
+      prev[key] && Number.isInteger(prev[key][CHUNK_MARKER]) ? prev[key][CHUNK_MARKER] : 0;
+
+    const payload = {};
+    pieces.forEach((piece, i) => {
+      payload[chunkKey(key, i)] = piece;
+    });
+    // The meta item changes on every write, so onChanged listeners can watch just `key`.
+    payload[key] = { [CHUNK_MARKER]: pieces.length, updatedAt: Date.now() };
+    await sync.set(payload);
+
+    if (prevCount > pieces.length && typeof sync.remove === 'function') {
+      const stale = [];
+      for (let i = pieces.length; i < prevCount; i++) stale.push(chunkKey(key, i));
+      await sync.remove(stale);
+    }
+  }
+
+  async function removeKeys(store, keys) {
+    if (keys.length > 0 && typeof store.remove === 'function') await store.remove(keys);
+  }
+
   async function storageGet(keys, area) {
-    return runStorageOp(area, (store) => store.get(keys));
+    return runStorageOp(area, async ({ local, sync }) => {
+      const list = Array.isArray(keys) ? keys : [keys];
+      const syncKeys = sync ? list.filter((k) => SYNCED_KEYS.has(k)) : [];
+      const localKeys = list.filter((k) => !syncKeys.includes(k));
+      const out = localKeys.length > 0 ? await local.get(localKeys) : {};
+
+      for (const key of syncKeys) {
+        const synced = await readSynced(sync, key);
+        if (synced.found) {
+          out[key] = synced.value;
+          continue;
+        }
+        // Not in sync yet: data saved by an older version, or sync was over quota.
+        const legacy = await local.get([key]);
+        if (!(key in legacy)) continue;
+        out[key] = legacy[key];
+        if (!syncWriteBroken) {
+          try {
+            await writeSynced(sync, key, legacy[key]);
+            await removeKeys(local, [key]);
+          } catch (_) {
+            syncWriteBroken = true;
+          }
+        }
+      }
+      return out;
+    });
   }
 
   async function storageSet(obj, area) {
-    return runStorageOp(area, (store) => store.set(obj));
+    return runStorageOp(area, async ({ local, sync }) => {
+      const localPart = {};
+      for (const [key, value] of Object.entries(obj)) {
+        if (!sync || !SYNCED_KEYS.has(key)) {
+          localPart[key] = value;
+          continue;
+        }
+        try {
+          await writeSynced(sync, key, value);
+          await removeKeys(local, [key]);
+        } catch (err) {
+          if (isContextInvalidatedError(err)) throw err;
+          // Over the sync quota (or sync unavailable): keep the data on this device instead,
+          // and drop the sync copy so reads fall back to the local one.
+          syncWriteBroken = true;
+          localPart[key] = value;
+          try {
+            await removeKeys(sync, [key]);
+          } catch (_) {
+            // ignore: a stale sync copy only matters if this device later regains quota
+          }
+        }
+      }
+      if (Object.keys(localPart).length > 0) await local.set(localPart);
+    });
+  }
+
+  function clampHistoryLimit(raw) {
+    const num = parseInt(raw, 10);
+    if (!Number.isFinite(num)) return DEFAULT_SETTINGS.historyLimit;
+    return Math.min(HISTORY_LIMIT_MAX, Math.max(HISTORY_LIMIT_MIN, num));
+  }
+
+  function normalizeSettings(raw) {
+    const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+    const maxNum = parseInt(merged.maxVideos, 10);
+    merged.maxVideos = Number.isFinite(maxNum) && maxNum >= 1 ? Math.min(maxNum, 1000) : DEFAULT_SETTINGS.maxVideos;
+    merged.historyLimit = clampHistoryLimit(merged.historyLimit);
+    return merged;
   }
 
   async function getSettings(area) {
     const res = await storageGet([STORAGE_KEYS.SETTINGS], area);
-    const saved = res[STORAGE_KEYS.SETTINGS] || {};
-    const merged = { ...DEFAULT_SETTINGS, ...saved };
-    const maxNum = parseInt(merged.maxVideos, 10);
-    merged.maxVideos = Number.isFinite(maxNum) && maxNum >= 1 ? Math.min(maxNum, 1000) : DEFAULT_SETTINGS.maxVideos;
-    return merged;
+    return normalizeSettings(res[STORAGE_KEYS.SETTINGS]);
   }
 
   async function saveSettings(partial, area) {
     const current = await getSettings(area);
-    const next = { ...current, ...partial };
-    const maxNum = parseInt(next.maxVideos, 10);
-    next.maxVideos = Number.isFinite(maxNum) && maxNum >= 1 ? Math.min(maxNum, 1000) : DEFAULT_SETTINGS.maxVideos;
+    const next = normalizeSettings({ ...current, ...partial });
     await storageSet({ [STORAGE_KEYS.SETTINGS]: next }, area);
+    if (next.historyLimit < current.historyLimit) {
+      await trimHiddenVideos(next.historyLimit, area);
+    }
     return next;
   }
 
@@ -95,28 +258,84 @@
     return Array.isArray(list) ? list : [];
   }
 
+  async function trimHiddenVideos(limit, area) {
+    const existing = await getHiddenVideos(area);
+    if (existing.length <= limit) return existing;
+    const next = existing.slice(0, limit); // list is kept newest-first
+    await storageSet({ [STORAGE_KEYS.HIDDEN_VIDEOS]: next }, area);
+    return next;
+  }
+
+  async function getRuleStats(area) {
+    const res = await storageGet([STORAGE_KEYS.RULE_STATS], area);
+    const stats = res[STORAGE_KEYS.RULE_STATS];
+    return stats && typeof stats === 'object' && !Array.isArray(stats) ? stats : {};
+  }
+
+  async function removeRuleStats(ruleId, area) {
+    const stats = await getRuleStats(area);
+    if (!ruleId || !(ruleId in stats)) return stats;
+    const next = { ...stats };
+    delete next[ruleId];
+    await storageSet({ [STORAGE_KEYS.RULE_STATS]: next }, area);
+    return next;
+  }
+
+  async function clearRuleStats(area) {
+    await storageSet({ [STORAGE_KEYS.RULE_STATS]: {} }, area);
+    return {};
+  }
+
+  /**
+   * Adds hidden videos to the history (newest first, capped at settings.historyLimit) and
+   * counts each video that is new to the history against the rule that hid it.
+   */
   async function recordHiddenVideos(newRecords, area) {
     if (!Array.isArray(newRecords) || newRecords.length === 0) {
       return getHiddenVideos(area);
     }
-    const existing = await getHiddenVideos(area);
+    const [existing, settings, stats] = await Promise.all([
+      getHiddenVideos(area),
+      getSettings(area),
+      getRuleStats(area)
+    ]);
     const map = new Map();
     for (const item of existing) {
       if (item && item.videoId) {
         map.set(item.videoId, item);
       }
     }
+
+    const nextStats = { ...stats };
+    let statsChanged = false;
     for (const rec of newRecords) {
       if (!rec || !rec.videoId) continue;
       const prev = map.get(rec.videoId);
+      const hiddenAt = rec.hiddenAt || Date.now();
       map.set(rec.videoId, {
         ...(prev || {}),
         ...rec,
-        hiddenAt: rec.hiddenAt || Date.now()
+        hiddenAt
       });
+
+      const ruleId = rec.matchedRuleId;
+      if (!prev && ruleId && ruleId !== 'history') {
+        const cur = nextStats[ruleId] || { count: 0, lastHitAt: 0 };
+        nextStats[ruleId] = {
+          count: (cur.count || 0) + 1,
+          lastHitAt: Math.max(cur.lastHitAt || 0, hiddenAt)
+        };
+        statsChanged = true;
+      }
     }
-    const merged = Array.from(map.values()).sort((a, b) => (b.hiddenAt || 0) - (a.hiddenAt || 0));
-    await storageSet({ [STORAGE_KEYS.HIDDEN_VIDEOS]: merged }, area);
+
+    const merged = Array.from(map.values())
+      .sort((a, b) => (b.hiddenAt || 0) - (a.hiddenAt || 0))
+      .slice(0, settings.historyLimit);
+
+    const update = { [STORAGE_KEYS.HIDDEN_VIDEOS]: merged };
+    if (statsChanged) update[STORAGE_KEYS.RULE_STATS] = nextStats;
+    await storageSet(update, area);
     return merged;
   }
 
@@ -163,13 +382,14 @@
   }
 
   async function getAllState(area) {
-    const [settings, filters, hiddenVideos, whitelist] = await Promise.all([
+    const [settings, filters, hiddenVideos, whitelist, ruleStats] = await Promise.all([
       getSettings(area),
       getFilters(area),
       getHiddenVideos(area),
-      getWhitelist(area)
+      getWhitelist(area),
+      getRuleStats(area)
     ]);
-    return { settings, filters, hiddenVideos, whitelist };
+    return { settings, filters, hiddenVideos, whitelist, ruleStats };
   }
 
   const exported = {
@@ -183,6 +403,9 @@
     recordHiddenVideos,
     removeHiddenVideo,
     clearHiddenVideos,
+    getRuleStats,
+    removeRuleStats,
+    clearRuleStats,
     getWhitelist,
     whitelistVideo,
     unwhitelistVideo,
@@ -192,6 +415,8 @@
 
   if (typeof module !== 'undefined' && module.exports) {
     module.exports = exported;
+    // Internals exposed for unit tests only.
+    module.exports._internals = { splitForSync, SYNC_ITEM_BYTE_BUDGET };
   }
   root.YTAutoHide = Object.assign(root.YTAutoHide || {}, exported);
 })(typeof globalThis !== 'undefined' ? globalThis : this);

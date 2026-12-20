@@ -267,6 +267,11 @@
             <input type="number" id="settingsMaxVideos" min="1" max="1000" value="30" />
           </div>
 
+          <div class="field">
+            <label for="settingsHistoryLimit">Hidden videos to keep in history (oldest are dropped, default 5000)</label>
+            <input type="number" id="settingsHistoryLimit" min="100" max="50000" step="100" value="5000" />
+          </div>
+
           <label class="checkbox-row">
             <input type="checkbox" id="settingsAutoScroll" />
             <span>Auto-scroll if fewer than limit videos are loaded</span>
@@ -315,7 +320,7 @@
 
         <div class="card settings-card">
           <div class="setting-title">Backup Filters &amp; Settings</div>
-          <div class="setting-desc">Export or import your filter rules and preferences as JSON.</div>
+          <div class="setting-desc">Filter rules and preferences sync to other computers signed in to the same Chrome profile. You can also export or import them as JSON.</div>
           <div class="row-2 mt-8">
             <button type="button" id="exportConfigBtn" class="btn btn-secondary btn-sm">Export Config</button>
             <label class="btn btn-secondary btn-sm file-btn">
