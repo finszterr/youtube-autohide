@@ -1,0 +1,51 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>Whitelist · YouTube AutoHide</title>
+  <link rel="icon" href="../../icons/icon16.png" />
+  <link rel="stylesheet" href="../popup/popup.css" />
+  <link rel="stylesheet" href="whitelist.css" />
+</head>
+<body class="page">
+  <main class="wl">
+    <header class="wl-header">
+      <img src="../../icons/icon48.png" alt="" class="logo" />
+      <div>
+        <h1 class="wl-title">Whitelisted videos</h1>
+        <p class="wl-subtitle">Filters never hide these videos. <span id="countText">0 videos</span></p>
+      </div>
+    </header>
+
+    <section class="card wl-add">
+      <label for="addInput" class="wl-label">Add videos</label>
+      <div class="wl-add-row">
+        <textarea id="addInput" rows="2" spellcheck="false"
+          placeholder="Paste video links or IDs, e.g. https://www.youtube.com/watch?v=dQw4w9WgXcQ — several at once are fine, one per line"></textarea>
+        <button type="button" id="addBtn" class="btn btn-primary">Add</button>
+      </div>
+      <div class="hint hidden" id="addFeedback" role="status"></div>
+    </section>
+
+    <section class="wl-toolbar">
+      <input type="search" id="searchInput" placeholder="Search by title, channel or ID" />
+      <button type="button" id="removeSelectedBtn" class="btn btn-secondary btn-sm" disabled>Remove selected</button>
+      <button type="button" id="clearAllBtn" class="btn btn-danger btn-sm">Clear all</button>
+    </section>
+
+    <div class="wl-list-head">
+      <label class="wl-check"><input type="checkbox" id="selectAll" /> <span>Select all shown</span></label>
+      <span class="wl-shown" id="shownText"></span>
+    </div>
+    <ul class="wl-list" id="list"></ul>
+    <p class="wl-empty hidden" id="emptyText"></p>
+  </main>
+
+  <script src="../shared/constants.js"></script>
+  <script src="../shared/parser.js"></script>
+  <script src="../shared/filter-engine.js"></script>
+  <script src="../shared/storage.js"></script>
+  <script src="whitelist.js"></script>
+</body>
+</html>

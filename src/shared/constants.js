@@ -6,6 +6,8 @@
     FILTERS: 'ytah_filters',
     HIDDEN_VIDEOS: 'ytah_hidden_videos',
     WHITELIST: 'ytah_whitelist',
+    // Title, channel and time added for whitelisted video IDs, shown in the whitelist editor.
+    WHITELIST_META: 'ytah_whitelist_meta',
     RUNTIME_STATUS: 'ytah_runtime_status',
     RESCAN_NONCE: 'ytah_rescan_nonce',
     RULE_STATS: 'ytah_rule_stats',

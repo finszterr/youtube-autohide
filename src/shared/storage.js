@@ -10,7 +10,7 @@
 
   /**
    * Settings and filter rules live in chrome.storage.sync so they follow the user across
-   * Chrome profiles signed in to the same account. Everything else (history, whitelist,
+   * browser profiles signed in to the same account (Chrome or Firefox). Everything else (history, whitelist,
    * per-rule stats) is too large or too write-heavy for sync and stays in local.
    */
   const SYNCED_KEYS = new Set([STORAGE_KEYS.SETTINGS, STORAGE_KEYS.FILTERS]);
@@ -408,27 +408,114 @@
     return Array.isArray(list) ? list : [];
   }
 
-  async function whitelistVideo(videoId, area) {
-    if (!videoId) return getWhitelist(area);
-    const list = await getWhitelist(area);
-    if (!list.includes(videoId)) {
-      const next = [videoId, ...list];
-      await storageSet({ [STORAGE_KEYS.WHITELIST]: next }, area);
-      return next;
-    }
-    return list;
+  async function getWhitelistMeta(area) {
+    const res = await storageGet([STORAGE_KEYS.WHITELIST_META], area);
+    const meta = res[STORAGE_KEYS.WHITELIST_META];
+    return meta && typeof meta === 'object' && !Array.isArray(meta) ? meta : {};
   }
 
-  async function unwhitelistVideo(videoId, area) {
+  const VIDEO_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+
+  function isVideoId(value) {
+    return typeof value === 'string' && VIDEO_ID_RE.test(value);
+  }
+
+  /**
+   * Finds YouTube video IDs in free text: bare 11-character IDs and watch, youtu.be, shorts,
+   * live and embed links, separated by spaces, commas or new lines. Duplicates are dropped.
+   */
+  function parseVideoIds(text) {
+    const ids = [];
+    const invalid = [];
+    for (const raw of String(text || '').split(/[\s,;]+/)) {
+      const token = raw.trim();
+      if (!token) continue;
+      let id = '';
+      if (isVideoId(token)) {
+        id = token;
+      } else {
+        try {
+          const url = new URL(/^[a-z]+:\/\//i.test(token) ? token : `https://${token}`);
+          const host = url.hostname.replace(/^(www\.|m\.|music\.)/, '');
+          if (host === 'youtu.be') {
+            id = url.pathname.split('/')[1] || '';
+          } else if (host === 'youtube.com' || host === 'youtube-nocookie.com') {
+            const v = url.searchParams.get('v');
+            const m = url.pathname.match(/^\/(?:shorts|live|embed|v)\/([^/?#]+)/);
+            id = v || (m ? m[1] : '');
+          }
+        } catch (_) {
+          id = '';
+        }
+      }
+      if (isVideoId(id)) {
+        if (!ids.includes(id)) ids.push(id);
+      } else {
+        invalid.push(token);
+      }
+    }
+    return { ids, invalid };
+  }
+
+  function cleanMeta(entry, now) {
+    const out = { addedAt: now };
+    if (entry.title) out.title = String(entry.title).slice(0, 300);
+    if (entry.channelName) out.channelName = String(entry.channelName).slice(0, 200);
+    return out;
+  }
+
+  /**
+   * Adds videos to the whitelist (filters never hide them). Accepts a video ID, an object
+   * `{ videoId, title, channelName }` or an array of either. Returns the new ID list, newest first.
+   */
+  async function whitelistVideo(entries, area) {
+    const items = (Array.isArray(entries) ? entries : [entries])
+      .map((e) => (typeof e === 'string' ? { videoId: e } : e || {}))
+      .filter((e) => e.videoId);
     const list = await getWhitelist(area);
-    if (!videoId || !list.includes(videoId)) return list;
-    const next = list.filter((id) => id !== videoId);
-    await storageSet({ [STORAGE_KEYS.WHITELIST]: next }, area);
+    if (items.length === 0) return list;
+    const meta = await getWhitelistMeta(area);
+    const now = Date.now();
+    const added = [];
+    let metaChanged = false;
+    for (const item of items) {
+      const known = meta[item.videoId];
+      if (!list.includes(item.videoId) && !added.includes(item.videoId)) {
+        added.push(item.videoId);
+        meta[item.videoId] = cleanMeta(item, now);
+        metaChanged = true;
+      } else if (known && !known.title && item.title) {
+        meta[item.videoId] = { ...cleanMeta(item, now), addedAt: known.addedAt || now };
+        metaChanged = true;
+      }
+    }
+    const next = added.length ? [...added, ...list] : list;
+    const write = {};
+    if (added.length) write[STORAGE_KEYS.WHITELIST] = next;
+    if (metaChanged) write[STORAGE_KEYS.WHITELIST_META] = meta;
+    if (Object.keys(write).length) await storageSet(write, area);
+    return next;
+  }
+
+  /** Whitelisted videos with whatever is known about them, in list order (newest first). */
+  async function getWhitelistEntries(area) {
+    const [list, meta] = await Promise.all([getWhitelist(area), getWhitelistMeta(area)]);
+    return list.map((videoId) => ({ videoId, ...(meta[videoId] || {}) }));
+  }
+
+  async function unwhitelistVideo(videoIds, area) {
+    const remove = new Set((Array.isArray(videoIds) ? videoIds : [videoIds]).filter(Boolean));
+    const list = await getWhitelist(area);
+    if (!list.some((id) => remove.has(id))) return list;
+    const next = list.filter((id) => !remove.has(id));
+    const meta = await getWhitelistMeta(area);
+    for (const id of remove) delete meta[id];
+    await storageSet({ [STORAGE_KEYS.WHITELIST]: next, [STORAGE_KEYS.WHITELIST_META]: meta }, area);
     return next;
   }
 
   async function clearWhitelist(area) {
-    await storageSet({ [STORAGE_KEYS.WHITELIST]: [] }, area);
+    await storageSet({ [STORAGE_KEYS.WHITELIST]: [], [STORAGE_KEYS.WHITELIST_META]: {} }, area);
     return [];
   }
 
@@ -514,6 +601,8 @@
     recordRuleHits,
     clearRuleStats,
     getWhitelist,
+    getWhitelistEntries,
+    parseVideoIds,
     whitelistVideo,
     unwhitelistVideo,
     clearWhitelist,

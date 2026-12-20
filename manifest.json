@@ -3,6 +3,20 @@
   "name": "YouTube AutoHide",
   "version": "1.0.0",
   "description": "Automatically hide unwanted videos on YouTube with custom filters: on the Subscriptions page, Home, search results and more.",
+  "browser_specific_settings": {
+    "gecko": {
+      "id": "youtube-autohide@addon",
+      "strict_min_version": "140.0",
+      "data_collection_permissions": {
+        "required": [
+          "none"
+        ]
+      }
+    },
+    "gecko_android": {
+      "strict_min_version": "142.0"
+    }
+  },
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -14,7 +28,10 @@
     "128": "icons/icon128.png"
   },
   "background": {
-    "service_worker": "src/background/background.js"
+    "service_worker": "src/background/background.js",
+    "scripts": [
+      "src/background/background.js"
+    ]
   },
   "action": {
     "default_popup": "src/popup/popup.html",

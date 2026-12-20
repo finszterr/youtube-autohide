@@ -115,7 +115,7 @@
     settingsMenuCopyHandle: document.getElementById('settingsMenuCopyHandle'),
     settingsMenuCreateFilter: document.getElementById('settingsMenuCreateFilter'),
     whitelistCountText: document.getElementById('whitelistCountText'),
-    clearWhitelistBtn: document.getElementById('clearWhitelistBtn'),
+    manageWhitelistBtn: document.getElementById('manageWhitelistBtn'),
     exportConfigBtn: document.getElementById('exportConfigBtn'),
     importConfigInput: document.getElementById('importConfigInput'),
     settingsFeedback: document.getElementById('settingsFeedback'),
@@ -1369,7 +1369,11 @@
         ? 'Click YouTube Undo if still on page, and whitelist so it is not re-hidden'
         : 'Unhide this video and keep it visible in the feed';
       restoreBtn.addEventListener('click', async () => {
-        appState.whitelist = await YT.whitelistVideo(item.videoId);
+        appState.whitelist = await YT.whitelistVideo({
+          videoId: item.videoId,
+          title: item.title,
+          channelName: item.channelName
+        });
         appState.hiddenVideos = await YT.removeHiddenVideo(item.videoId);
         const tab = await getActiveTab();
         let resp = null;
@@ -1614,9 +1618,9 @@
     renderHiddenList();
   });
 
-  els.clearWhitelistBtn.addEventListener('click', async () => {
-    appState.whitelist = await YT.clearWhitelist();
-    renderHeaderAndSettings();
+  els.manageWhitelistBtn.addEventListener('click', () => {
+    chrome.tabs.create({ url: chrome.runtime.getURL('src/whitelist/whitelist.html') });
+    window.close();
   });
 
   els.exportConfigBtn.addEventListener('click', () => {

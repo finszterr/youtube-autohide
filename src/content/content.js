@@ -770,6 +770,39 @@
     } catch (_) {
       // ignore
     }
+    // Firefox: the synthetic Escape and outside click do not always reach YouTube's overlay
+    // handling, so check again shortly and close the dropdown directly if it is still open.
+    setTimeout(forceCloseOpenMenu, 120);
+  }
+
+  /**
+   * Closes a still-open ⋮ dropdown through YouTube's own close(). Content scripts cannot see
+   * page-defined element methods; Firefox exposes them through wrappedJSObject, Chrome does
+   * not need this (its synthetic events already close the menu).
+   */
+  function forceCloseOpenMenu() {
+    try {
+      const open = YT.getOpenPopupDropdown(document);
+      if (!open) return false;
+      const dropdown = (open.closest && open.closest('tp-yt-iron-dropdown')) || open;
+      const pageEl = dropdown.wrappedJSObject;
+      if (pageEl && typeof pageEl.close === 'function') {
+        pageEl.close();
+        return true;
+      }
+    } catch (_) {
+      // ignore
+    }
+    return false;
+  }
+
+  /** YouTube normally closes the menu after Hide; make sure it does not linger (Firefox). */
+  async function closeMenuLeftOpen() {
+    await sleep(100);
+    if (!YT.getOpenPopupDropdown(document)) return;
+    closeOpenMenu();
+    await sleep(200);
+    forceCloseOpenMenu();
   }
 
   async function waitForHideMenuItem(timeoutMs = 1500) {
@@ -818,11 +851,13 @@
             await sleep(150);
             if (!document.contains(cardEl) || (YT.findUndoButton && YT.findUndoButton(cardEl))) {
               learnHideIcon(fingerprint);
+              await closeMenuLeftOpen();
               return { ok: true, reason: '' };
             }
           }
           // An icon learned earlier no longer leads to Hide: stop trusting it.
           if (matchedBy === 'icon') unlearnHideIcon(fingerprint);
+          await closeMenuLeftOpen();
           return { ok: false, reason: 'YouTube did not confirm the Hide click' };
         }
 
