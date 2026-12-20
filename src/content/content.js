@@ -273,11 +273,91 @@
    */
   function finishAutoScroll() {
     autoScrollDone = true;
-    if (autoScrollOrigin === null) return;
+    if (autoScrollOrigin === null) {
+      hideAutoScrollIndicator();
+      return;
+    }
     const origin = autoScrollOrigin;
     autoScrollOrigin = null;
-    if (userScrolledDuringAuto || !isSubscriptionsPage()) return;
+    if (userScrolledDuringAuto || !isSubscriptionsPage()) {
+      hideAutoScrollIndicator();
+      return;
+    }
+    showAutoScrollIndicator('Scrolling back to where you were…');
     window.scrollTo({ top: origin, behavior: 'smooth' });
+    hideAutoScrollIndicator(900);
+  }
+
+  const SCROLL_INDICATOR_ID = 'ytah-autoscroll-indicator';
+  let scrollIndicatorHideTimer = null;
+
+  /** Small centered overlay telling the user the page is scrolling because of AutoHide. */
+  function showAutoScrollIndicator(message) {
+    if (scrollIndicatorHideTimer) {
+      clearTimeout(scrollIndicatorHideTimer);
+      scrollIndicatorHideTimer = null;
+    }
+    let host = document.getElementById(SCROLL_INDICATOR_ID);
+    if (!host) {
+      host = document.createElement('div');
+      host.id = SCROLL_INDICATOR_ID;
+      host.style.cssText =
+        'position:fixed;top:50%;left:50%;transform:translate(-50%,-50%);z-index:2147483641;' +
+        'pointer-events:none;font-family:Roboto,Arial,sans-serif;';
+      const shadow = host.attachShadow({ mode: 'open' });
+      const styleEl = document.createElement('style');
+      styleEl.textContent = `
+        .box {
+          display: flex;
+          align-items: center;
+          gap: 10px;
+          background: rgba(20, 20, 24, 0.88);
+          color: #f4f4f5;
+          border: 1px solid rgba(255, 255, 255, 0.14);
+          border-radius: 999px;
+          padding: 10px 16px;
+          font-size: 13px;
+          font-weight: 500;
+          line-height: 1;
+          white-space: nowrap;
+          box-shadow: 0 8px 28px rgba(0, 0, 0, 0.45);
+          backdrop-filter: blur(8px);
+          opacity: 0;
+          transition: opacity 0.2s ease;
+        }
+        .box.visible { opacity: 1; }
+        .spinner {
+          width: 14px;
+          height: 14px;
+          border-radius: 50%;
+          border: 2px solid rgba(255, 255, 255, 0.25);
+          border-top-color: #ef4444;
+          animation: spin 0.8s linear infinite;
+          flex-shrink: 0;
+        }
+        @keyframes spin { to { transform: rotate(360deg); } }
+      `;
+      const box = document.createElement('div');
+      box.className = 'box';
+      const spinner = document.createElement('span');
+      spinner.className = 'spinner';
+      const text = document.createElement('span');
+      text.id = 'text';
+      box.append(spinner, text);
+      shadow.append(styleEl, box);
+      (document.body || document.documentElement).appendChild(host);
+      requestAnimationFrame(() => box.classList.add('visible'));
+    }
+    host.shadowRoot.getElementById('text').textContent = message;
+  }
+
+  function hideAutoScrollIndicator(delay = 0) {
+    if (scrollIndicatorHideTimer) clearTimeout(scrollIndicatorHideTimer);
+    scrollIndicatorHideTimer = setTimeout(() => {
+      scrollIndicatorHideTimer = null;
+      const host = document.getElementById(SCROLL_INDICATOR_ID);
+      if (host) host.remove();
+    }, delay);
   }
 
   function maybeAutoScroll() {
@@ -317,6 +397,9 @@
         }
         autoScrollAttempts += 1;
         autoScrollTotal += 1;
+        showAutoScrollIndicator(
+          `AutoHide: loading more videos… (${session.inspectedSet.size}/${state.settings.maxVideos})`
+        );
         window.scrollBy({ top: Math.max(window.innerHeight * 0.85, 600), behavior: 'smooth' });
         // Re-check even when the scroll loaded nothing new, so the loop never stalls midway.
         setTimeout(() => scheduleScan(50), 1500);
@@ -935,6 +1018,7 @@
       clearTimeout(autoScrollTimer);
       autoScrollTimer = null;
     }
+    hideAutoScrollIndicator();
   }
 
   function anyMenuFeatureEnabled() {
