@@ -358,6 +358,15 @@
     return rule.pages.includes(pageType);
   }
 
+  /**
+   * A rule tied to no profile always runs; one tied to profiles runs only while one of them is
+   * the active profile (so with no profile active, only the untied rules run).
+   */
+  function appliesInProfile(rule, activeProfile) {
+    if (!rule || !Array.isArray(rule.profiles) || rule.profiles.length === 0) return true;
+    return Boolean(activeProfile) && rule.profiles.includes(activeProfile);
+  }
+
   function evaluateRule(video, rule, options = {}) {
     if (!rule || !rule.enabled || !isRuleConfigured(rule)) {
       return { matched: false, reason: '' };
@@ -366,6 +375,9 @@
       return { matched: false, reason: '' };
     }
     if (!appliesOnPage(rule, options.pageType)) {
+      return { matched: false, reason: '' };
+    }
+    if (!options.ignoreProfile && !appliesInProfile(rule, options.profile)) {
       return { matched: false, reason: '' };
     }
     const channelOk = evaluateChannelRule(video, rule.channel);
@@ -392,7 +404,7 @@
     const whitelistedIds = options.whitelistedIds || new Set();
     const hiddenIds = options.hiddenIds || new Set();
     const rehideStored = options.rehideStored !== undefined ? Boolean(options.rehideStored) : true;
-    const ruleOptions = { now: options.now, pageType: options.pageType };
+    const ruleOptions = { now: options.now, pageType: options.pageType, profile: options.profile || '' };
 
     if (video.videoId && whitelistedIds.has(video.videoId)) {
       return { action: 'keep', whitelisted: true, reason: 'Restored by user' };
@@ -445,7 +457,7 @@
     const matches = [];
     for (const video of videos) {
       if (!video) continue;
-      const res = evaluateRule(video, testableRule, { ignoreSchedule: true });
+      const res = evaluateRule(video, testableRule, { ignoreSchedule: true, ignoreProfile: true });
       if (res.matched) {
         matches.push(video);
       }
@@ -464,6 +476,7 @@
     isScheduleActive,
     summarizeSchedule,
     appliesOnPage,
+    appliesInProfile,
     isRuleConfigured,
     evaluateChannelRule,
     evaluateTitleRule,

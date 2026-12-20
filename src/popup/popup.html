@@ -51,6 +51,10 @@
     <main class="content">
       <!-- FILTERS TAB -->
       <section id="tab-filters" class="tab-panel active">
+        <div class="profile-bar hidden" id="profileBar">
+          <span class="profile-bar-label">Profile</span>
+          <div class="profile-chip-list" id="profileSwitcher" role="radiogroup" aria-label="Active profile"></div>
+        </div>
         <div class="quick-limit-bar">
           <label for="quickMaxVideos" class="quick-limit-label">
             Stop after inspecting
@@ -115,6 +119,15 @@
                 id="channelValuesInput"
                 placeholder="Name or @handle (comma-separated)"
               />
+            </div>
+            <button type="button" id="openChannelPickerBtn" class="btn-link mt-6">From subscriptions…</button>
+            <div class="channel-picker hidden" id="channelPicker">
+              <input type="search" id="channelPickerSearch" placeholder="Search your subscriptions…" />
+              <div class="channel-picker-list" id="channelPickerList"></div>
+              <div class="channel-picker-footer">
+                <span class="hint" id="channelPickerInfo"></span>
+                <button type="button" id="channelPickerRefreshBtn" class="btn-link">Update list ↗</button>
+              </div>
             </div>
           </div>
 
@@ -248,6 +261,13 @@
             <div class="section-label">Apply on</div>
             <div class="page-chip-list" id="rulePagesList"></div>
             <div class="hint mt-6" id="rulePagesHint"></div>
+          </div>
+
+          <!-- Profiles Section -->
+          <div class="editor-section hidden" id="ruleProfilesSection">
+            <div class="section-label">Profiles</div>
+            <div class="page-chip-list" id="ruleProfilesList"></div>
+            <div class="hint mt-6" id="ruleProfilesHint"></div>
           </div>
 
           <!-- Schedule Section -->
@@ -396,6 +416,25 @@
             <input type="checkbox" id="settingsShowBanner" />
             <span>Show floating status pill on Subscriptions page</span>
           </label>
+
+          <label class="checkbox-row">
+            <input type="checkbox" id="settingsShowBadge" />
+            <span>Show the number of videos hidden on the current page on the toolbar icon</span>
+          </label>
+        </div>
+
+        <div class="card settings-card">
+          <div class="setting-title">Profiles</div>
+          <div class="setting-desc">
+            Rule sets such as "Work" and "Free time". Tie a rule to profiles in its editor; it then runs only
+            while one of them is active. Rules tied to no profile always run. Switch with one click at the top
+            of the Filters tab. Profile rules hide videos in the page only, so they come back when you switch.
+          </div>
+          <div class="profile-edit-list mt-6" id="profileEditList"></div>
+          <div class="inline-add mt-6">
+            <input type="text" id="newProfileInput" maxlength="40" placeholder="New profile name, e.g. Work" />
+            <button type="button" id="addProfileBtn" class="btn btn-secondary btn-sm">Add</button>
+          </div>
         </div>
 
         <div class="card settings-card">

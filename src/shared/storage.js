@@ -227,7 +227,24 @@
     for (const key of Object.keys(merged.pages)) {
       if (key in savedPages) merged.pages[key] = Boolean(savedPages[key]);
     }
+    merged.showBadgeCount = Boolean(merged.showBadgeCount);
+    merged.profiles = normalizeProfiles(merged.profiles);
+    merged.activeProfile = merged.profiles.some((p) => p.id === merged.activeProfile) ? merged.activeProfile : '';
     return merged;
+  }
+
+  function normalizeProfiles(raw) {
+    if (!Array.isArray(raw)) return [];
+    const seen = new Set();
+    const out = [];
+    for (const p of raw) {
+      const id = p && typeof p.id === 'string' ? p.id : '';
+      const name = p && typeof p.name === 'string' ? p.name.trim().slice(0, 40) : '';
+      if (!id || !name || seen.has(id)) continue;
+      seen.add(id);
+      out.push({ id, name });
+    }
+    return out.slice(0, 12);
   }
 
   async function getSettings(area) {
@@ -441,6 +458,35 @@
     return next;
   }
 
+  const MAX_SUBSCRIPTIONS = 5000;
+
+  /** The imported subscription list: { importedAt, channels: [{ name, handle, url }] }. */
+  async function getSubscriptions(area) {
+    const res = await storageGet([STORAGE_KEYS.SUBSCRIPTIONS], area);
+    const data = res[STORAGE_KEYS.SUBSCRIPTIONS];
+    if (!data || !Array.isArray(data.channels)) return { importedAt: 0, channels: [] };
+    return { importedAt: Number(data.importedAt) || 0, channels: data.channels };
+  }
+
+  async function saveSubscriptions(channels, area) {
+    const seen = new Set();
+    const clean = [];
+    for (const c of Array.isArray(channels) ? channels : []) {
+      const name = c && typeof c.name === 'string' ? c.name.trim() : '';
+      const handle = c && typeof c.handle === 'string' ? c.handle.trim() : '';
+      const url = c && typeof c.url === 'string' ? c.url.trim() : '';
+      const key = (handle || url || name).toLowerCase();
+      if (!name && !handle) continue;
+      if (seen.has(key)) continue;
+      seen.add(key);
+      clean.push({ name: name || handle, handle, url });
+    }
+    clean.sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
+    const data = { importedAt: Date.now(), channels: clean.slice(0, MAX_SUBSCRIPTIONS) };
+    await storageSet({ [STORAGE_KEYS.SUBSCRIPTIONS]: data }, area);
+    return data;
+  }
+
   async function getAllState(area) {
     const [settings, filters, hiddenVideos, whitelist, ruleStats] = await Promise.all([
       getSettings(area),
@@ -474,6 +520,9 @@
     getHideIcons,
     rememberHideIcon,
     forgetHideIcon,
+    getSubscriptions,
+    saveSubscriptions,
+    normalizeSettings,
     getAllState
   };
 

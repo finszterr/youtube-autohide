@@ -55,3 +55,14 @@ channel tab, the ⋮ menu). Real captures are better: add them next to these.
    something wrong, correct the expectation by hand: the test then fails until
    `extractor.js` is fixed.
 5. `npm test`.
+
+## Note on the test DOM
+
+`dom.js` builds the jsdom documents. YouTube repeats ids in every card (`#video-title`,
+`#text`, ...), and jsdom's selector engine resolves `#id` document-wide, so inside the second
+card it would find the first card's element or nothing. `dom.js` rewrites `#id` to the
+equivalent `[id="id"]` so matching works per card, as in Chrome. Always create fixture
+documents with `createDom()`.
+
+`channels/feed-channels.html` is the "All subscriptions" page (youtube.com/feed/channels)
+used by the subscriptions import.

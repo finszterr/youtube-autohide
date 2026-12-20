@@ -42,6 +42,7 @@
   let lastUserMenuContext = null;
   let lastMenuCard = null; // the card whose ⋮ menu the user opened last, for learning Hide's icon
   let diagnosticsTimer = null;
+  let lastBadgeKey = null; // what the toolbar badge shows now, so it is only updated on change
   let popupObserver = null;
   let popupCleanupTimer = null;
   let retired = false;
@@ -574,7 +575,8 @@
           hiddenIds: state.hiddenIds,
           // The history belongs to the Subscriptions page; other pages only follow the rules.
           rehideStored: state.settings.rehideStored && pageType === 'subscriptions',
-          pageType
+          pageType,
+          profile: state.settings.activeProfile || ''
         });
 
         session.inspectedSamples.set(key, {
@@ -615,13 +617,15 @@
         // - on pages other than Subscriptions, where YouTube's menu offers "Not interested"
         //   (which would train recommendations) instead of Hide, and where a page-limited rule
         //   must not spill over to Subscriptions through the history;
-        // - for scheduled rules, so the video comes back when the time window ends.
+        // - for scheduled rules, so the video comes back when the time window ends;
+        // - for rules tied to a profile, so the video comes back when the profile is switched.
         const isTemporaryHide =
           decision.action === 'hide' &&
           !decision.fromHistory &&
           decision.rule &&
           (pageType !== 'subscriptions' ||
-            (YT.hasActiveSchedule && YT.hasActiveSchedule(decision.rule.schedule)));
+            (YT.hasActiveSchedule && YT.hasActiveSchedule(decision.rule.schedule)) ||
+            (Array.isArray(decision.rule.profiles) && decision.rule.profiles.length > 0));
 
         if (isTemporaryHide) {
           applyVisibility(video, true, decision.reason, 'dom');
@@ -1045,7 +1049,30 @@
     if (existing) existing.remove();
   }
 
+  /** Reports this page's hidden count for the toolbar icon badge (Settings → badge). */
+  function updateBadge() {
+    const show = state.settings.showBadgeCount && state.settings.enabled && isActivePage();
+    const preview = Boolean(state.settings.dryRunMode);
+    const count = show ? (preview ? session.previewMatchSet.size : session.hiddenSet.size) : 0;
+    const key = `${count}|${preview ? 1 : 0}`;
+    if (key === lastBadgeKey) return;
+    lastBadgeKey = key;
+    try {
+      const sent = chrome.runtime.sendMessage({ type: 'YTAH_BADGE', count, preview });
+      if (sent && typeof sent.catch === 'function') sent.catch(() => {});
+    } catch (_) {
+      // The extension was reloaded; the new copy takes over after a page refresh.
+    }
+  }
+
+  function activeProfileName() {
+    const id = state.settings.activeProfile;
+    const profile = id && (state.settings.profiles || []).find((p) => p.id === id);
+    return profile ? profile.name : '';
+  }
+
   function updateStatusPill() {
+    updateBadge();
     if (!isSubscriptionsPage() || !state.settings.showBanner || pillDismissed) {
       removeStatusPill();
       return;
@@ -1077,6 +1104,10 @@
       const hidden = session.hiddenSet.size;
       text.textContent = `AutoHide: ${hidden} hidden (${inspected}/${max})`;
       toggleBtn.textContent = 'Pause';
+    }
+    const profileName = activeProfileName();
+    if (profileName && state.settings.enabled) {
+      text.textContent = text.textContent.replace(/^(AutoHide|Preview)/, `$1 · ${profileName}`);
     }
 
     const warnText = shadow.getElementById('warn');
@@ -1327,6 +1358,7 @@
       stopObserver();
       stopPopupMenuObserver();
       removeStatusPill();
+      updateBadge();
       return;
     }
 
@@ -1351,6 +1383,7 @@
       isActivePage: isActivePage(),
       enabled: state.settings.enabled,
       dryRunMode: Boolean(state.settings.dryRunMode),
+      activeProfile: state.settings.activeProfile || '',
       maxVideos: currentLimit(),
       totalCardsFound: session.totalCardsFound,
       inspectedCount: session.inspectedSet.size,

@@ -10,7 +10,9 @@
     RESCAN_NONCE: 'ytah_rescan_nonce',
     RULE_STATS: 'ytah_rule_stats',
     // Icon fingerprints of YouTube's "Hide" menu item, learned from confirmed hides.
-    HIDE_ICONS: 'ytah_hide_icons'
+    HIDE_ICONS: 'ytah_hide_icons',
+    // The user's subscribed channels, read from youtube.com/feed/channels for the channel picker.
+    SUBSCRIPTIONS: 'ytah_subscriptions'
   });
 
   // Hidden-video history is capped so each write stays fast; the oldest entries drop first.
@@ -51,7 +53,13 @@
     menuShowCopyHandle: true,
     menuShowCreateFilter: true,
     historyLimit: 5000,
-    pages: DEFAULT_PAGES
+    pages: DEFAULT_PAGES,
+    // Number of videos hidden on the current page, shown on the toolbar icon.
+    showBadgeCount: false,
+    // Named rule sets such as "Work" and "Free time": [{ id, name }]. A rule tied to profiles
+    // (rule.profiles) only runs while one of them is active; '' means no profile is active.
+    profiles: [],
+    activeProfile: ''
   });
 
   function generateId(prefix = 'rule') {
@@ -69,6 +77,10 @@
       // Pages this rule applies on; empty means every page enabled in Settings.
       pages: Array.isArray(overrides.pages)
         ? overrides.pages.filter((p) => PAGE_TYPES.some((t) => t.id === p))
+        : [],
+      // Profiles this rule belongs to; empty means it runs whatever profile is active.
+      profiles: Array.isArray(overrides.profiles)
+        ? overrides.profiles.filter((p) => typeof p === 'string' && p)
         : [],
       channel: {
         mode: 'any',

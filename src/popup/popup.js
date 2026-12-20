@@ -3,6 +3,8 @@
 
   const YT = window.YTAutoHide;
   const SUBSCRIPTIONS_URL = 'https://www.youtube.com/feed/subscriptions';
+  const CHANNELS_LIST_URL = 'https://www.youtube.com/feed/channels';
+  const PICKER_MAX_ROWS = 200;
 
   let appState = {
     settings: { ...YT.DEFAULT_SETTINGS },
@@ -15,6 +17,8 @@
   let editorTitleConditions = [];
   let editorScheduleDays = new Set();
   let editorPages = new Set();
+  let editorProfiles = new Set();
+  let pickerSubscriptions = null; // { importedAt, channels } once loaded
 
   const PAGE_SHORT_LABELS = {
     subscriptions: 'Subscriptions',
@@ -117,7 +121,22 @@
     settingsFeedback: document.getElementById('settingsFeedback'),
     settingsPagesList: document.getElementById('settingsPagesList'),
     rulePagesList: document.getElementById('rulePagesList'),
-    rulePagesHint: document.getElementById('rulePagesHint')
+    rulePagesHint: document.getElementById('rulePagesHint'),
+    settingsShowBadge: document.getElementById('settingsShowBadge'),
+    profileBar: document.getElementById('profileBar'),
+    profileSwitcher: document.getElementById('profileSwitcher'),
+    ruleProfilesSection: document.getElementById('ruleProfilesSection'),
+    ruleProfilesList: document.getElementById('ruleProfilesList'),
+    ruleProfilesHint: document.getElementById('ruleProfilesHint'),
+    profileEditList: document.getElementById('profileEditList'),
+    newProfileInput: document.getElementById('newProfileInput'),
+    addProfileBtn: document.getElementById('addProfileBtn'),
+    openChannelPickerBtn: document.getElementById('openChannelPickerBtn'),
+    channelPicker: document.getElementById('channelPicker'),
+    channelPickerSearch: document.getElementById('channelPickerSearch'),
+    channelPickerList: document.getElementById('channelPickerList'),
+    channelPickerInfo: document.getElementById('channelPickerInfo'),
+    channelPickerRefreshBtn: document.getElementById('channelPickerRefreshBtn')
   };
 
   function getActiveTab() {
@@ -350,11 +369,15 @@
     els.settingsRescanOnScroll.checked = s.rescanOnScroll !== false;
     els.settingsRehideStored.checked = Boolean(s.rehideStored);
     els.settingsShowBanner.checked = Boolean(s.showBanner);
+    els.settingsShowBadge.checked = Boolean(s.showBadgeCount);
     els.settingsMenuCopyTitle.checked = s.menuShowCopyTitle !== false;
     els.settingsMenuCopyHandle.checked = s.menuShowCopyHandle !== false;
     els.settingsMenuCreateFilter.checked = s.menuShowCreateFilter !== false;
 
     renderPageToggles();
+    renderProfileSwitcher();
+    renderProfileEditor();
+    if (!els.ruleForm.classList.contains('hidden')) renderRuleProfileChips();
 
     const activeCount = appState.filters.filter((r) => r.enabled).length;
     els.filtersCountBadge.textContent = String(activeCount);
@@ -385,6 +408,236 @@
       row.append(input, text);
       els.settingsPagesList.appendChild(row);
     }
+  }
+
+  // ---- Profiles ----
+  function getProfiles() {
+    return Array.isArray(appState.settings.profiles) ? appState.settings.profiles : [];
+  }
+
+  function profileName(id) {
+    const p = getProfiles().find((x) => x.id === id);
+    return p ? p.name : '';
+  }
+
+  /** One-click switch between profiles at the top of the Filters tab. */
+  function renderProfileSwitcher() {
+    const profiles = getProfiles();
+    els.profileBar.classList.toggle('hidden', profiles.length === 0);
+    els.profileSwitcher.textContent = '';
+    const active = appState.settings.activeProfile || '';
+    const options = [{ id: '', name: 'None' }, ...profiles];
+    for (const p of options) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `page-chip${p.id === active ? ' active' : ''}`;
+      chip.setAttribute('role', 'radio');
+      chip.setAttribute('aria-checked', String(p.id === active));
+      chip.textContent = p.name;
+      chip.title = p.id ? `Run the rules of "${p.name}" plus the rules tied to no profile` : 'Run only the rules tied to no profile';
+      chip.addEventListener('click', async () => {
+        if (p.id === (appState.settings.activeProfile || '')) return;
+        appState.settings = await YT.saveSettings({ activeProfile: p.id });
+        renderProfileSwitcher();
+        renderRulesList();
+        setTimeout(refreshActiveTabStatus, 400);
+      });
+      els.profileSwitcher.appendChild(chip);
+    }
+  }
+
+  function renderProfileEditor() {
+    const profiles = getProfiles();
+    // Rebuilding would drop the focus of a name being edited (but not of a clicked button).
+    const focused = document.activeElement;
+    if (focused && focused.tagName === 'INPUT' && els.profileEditList.contains(focused)) return;
+    els.profileEditList.textContent = '';
+    for (const p of profiles) {
+      const row = document.createElement('div');
+      row.className = 'profile-edit-row';
+      const input = document.createElement('input');
+      input.type = 'text';
+      input.maxLength = 40;
+      input.value = p.name;
+      input.setAttribute('aria-label', 'Profile name');
+      input.addEventListener('change', async () => {
+        const name = input.value.trim();
+        if (!name) {
+          input.value = p.name;
+          return;
+        }
+        appState.settings = await YT.saveSettings({
+          profiles: getProfiles().map((x) => (x.id === p.id ? { ...x, name } : x))
+        });
+        renderHeaderAndSettings();
+        renderRulesList();
+      });
+      const count = appState.filters.filter((r) => Array.isArray(r.profiles) && r.profiles.includes(p.id)).length;
+      const countEl = document.createElement('span');
+      countEl.className = 'rule-count';
+      countEl.textContent = `${count} rule${count === 1 ? '' : 's'}`;
+      const del = document.createElement('button');
+      del.type = 'button';
+      del.className = 'btn btn-secondary btn-sm';
+      del.textContent = 'Delete';
+      let armed = false;
+      let armTimer = null;
+      del.addEventListener('click', async () => {
+        if (!armed) {
+          armed = true;
+          del.textContent = 'Confirm';
+          del.title = 'Rules only in this profile are paused, not deleted';
+          armTimer = setTimeout(() => {
+            armed = false;
+            del.textContent = 'Delete';
+          }, 3000);
+          return;
+        }
+        clearTimeout(armTimer);
+        await deleteProfile(p.id);
+      });
+      row.append(input, countEl, del);
+      els.profileEditList.appendChild(row);
+    }
+  }
+
+  async function addProfile() {
+    const name = els.newProfileInput.value.trim();
+    if (!name) return;
+    const profiles = getProfiles();
+    if (profiles.some((p) => p.name.toLowerCase() === name.toLowerCase())) {
+      els.newProfileInput.select();
+      return;
+    }
+    appState.settings = await YT.saveSettings({
+      profiles: [...profiles, { id: YT.generateId('profile'), name }]
+    });
+    els.newProfileInput.value = '';
+    renderHeaderAndSettings();
+  }
+
+  /**
+   * Removes a profile from the rules too. A rule that belonged only to it would otherwise start
+   * running in every profile, so it is paused instead.
+   */
+  async function deleteProfile(id) {
+    const nextFilters = appState.filters.map((r) => {
+      if (!Array.isArray(r.profiles) || !r.profiles.includes(id)) return r;
+      const rest = r.profiles.filter((x) => x !== id);
+      return rest.length > 0 ? { ...r, profiles: rest } : { ...r, profiles: [], enabled: false };
+    });
+    appState.filters = await YT.saveFilters(nextFilters);
+    appState.settings = await YT.saveSettings({
+      profiles: getProfiles().filter((p) => p.id !== id),
+      activeProfile: appState.settings.activeProfile === id ? '' : appState.settings.activeProfile
+    });
+    editorProfiles.delete(id);
+    renderHeaderAndSettings();
+    renderRulesList();
+  }
+
+  function renderRuleProfileChips() {
+    const profiles = getProfiles();
+    els.ruleProfilesSection.classList.toggle('hidden', profiles.length === 0);
+    els.ruleProfilesList.textContent = '';
+    for (const p of profiles) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `page-chip${editorProfiles.has(p.id) ? ' active' : ''}`;
+      chip.textContent = p.name;
+      chip.addEventListener('click', () => {
+        if (editorProfiles.has(p.id)) editorProfiles.delete(p.id);
+        else editorProfiles.add(p.id);
+        renderRuleProfileChips();
+      });
+      els.ruleProfilesList.appendChild(chip);
+    }
+    const chosen = profiles.filter((p) => editorProfiles.has(p.id)).map((p) => p.name);
+    els.ruleProfilesHint.textContent =
+      chosen.length === 0
+        ? 'None selected: the rule runs whatever profile is active.'
+        : `Runs only while ${chosen.join(' or ')} is active, and hides videos in the page only.`;
+  }
+
+  // ---- Channel picker (imported subscriptions) ----
+  async function toggleChannelPicker() {
+    const opening = els.channelPicker.classList.contains('hidden');
+    els.channelPicker.classList.toggle('hidden', !opening);
+    if (!opening) return;
+    if (els.channelModeSelect.value === 'any') {
+      els.channelModeSelect.value = 'is';
+      updateChannelInputVisibility();
+    }
+    pickerSubscriptions = await YT.getSubscriptions();
+    els.channelPickerSearch.value = '';
+    renderChannelPicker();
+    if (pickerSubscriptions.channels.length > 0) els.channelPickerSearch.focus();
+  }
+
+  function channelValueFor(c) {
+    return c.handle || c.name;
+  }
+
+  function renderChannelPicker() {
+    const data = pickerSubscriptions || { importedAt: 0, channels: [] };
+    els.channelPickerList.textContent = '';
+    els.channelPickerSearch.classList.toggle('hidden', data.channels.length === 0);
+
+    if (data.channels.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'channel-picker-empty';
+      empty.textContent =
+        'No subscriptions imported yet. Click "Update list", then "Import subscriptions" on the YouTube page that opens.';
+      els.channelPickerList.appendChild(empty);
+      els.channelPickerInfo.textContent = '';
+      els.channelPickerRefreshBtn.textContent = 'Import from YouTube ↗';
+      return;
+    }
+
+    const selected = new Set(YT.splitChannelInput(els.channelValuesInput.value).map((v) => v.toLowerCase()));
+    const q = els.channelPickerSearch.value.trim().toLowerCase();
+    const matches = data.channels.filter(
+      (c) => !q || c.name.toLowerCase().includes(q) || (c.handle && c.handle.toLowerCase().includes(q))
+    );
+    for (const c of matches.slice(0, PICKER_MAX_ROWS)) {
+      const row = document.createElement('label');
+      row.className = 'channel-picker-item';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      const value = channelValueFor(c);
+      box.checked = selected.has(value.toLowerCase()) || selected.has(c.name.toLowerCase());
+      box.addEventListener('change', () => toggleChannelValue(c, box.checked));
+      const name = document.createElement('span');
+      name.textContent = c.name;
+      row.append(box, name);
+      if (c.handle && c.handle !== c.name) {
+        const handle = document.createElement('span');
+        handle.className = 'handle';
+        handle.textContent = c.handle;
+        row.appendChild(handle);
+      }
+      els.channelPickerList.appendChild(row);
+    }
+    if (matches.length === 0) {
+      const empty = document.createElement('div');
+      empty.className = 'channel-picker-empty';
+      empty.textContent = 'No subscribed channel matches.';
+      els.channelPickerList.appendChild(empty);
+    }
+    const more = matches.length > PICKER_MAX_ROWS ? ` · showing ${PICKER_MAX_ROWS}, search to narrow` : '';
+    els.channelPickerInfo.textContent = `${data.channels.length} channels · imported ${formatTimestamp(data.importedAt)}${more}`;
+    els.channelPickerRefreshBtn.textContent = 'Update list ↗';
+  }
+
+  /** Adds or removes a channel in the comma-separated channel field. */
+  function toggleChannelValue(channel, add) {
+    const value = channelValueFor(channel);
+    const lower = new Set([value.toLowerCase(), channel.name.toLowerCase()]);
+    const current = YT.splitChannelInput(els.channelValuesInput.value);
+    const without = current.filter((v) => !lower.has(v.toLowerCase()));
+    const next = add ? [...without, value] : without;
+    els.channelValuesInput.value = next.join(', ');
+    updateLiveRulePreview();
   }
 
   function renderRulePageChips() {
@@ -497,6 +750,8 @@
 
     editorPages = new Set(Array.isArray(rule.pages) ? rule.pages : []);
     renderRulePageChips();
+    editorProfiles = new Set(Array.isArray(rule.profiles) ? rule.profiles : []);
+    renderRuleProfileChips();
 
     const sched = rule.schedule || {};
     els.scheduleEnabledInput.checked = Boolean(sched.enabled);
@@ -560,6 +815,7 @@
         value: viewsMode !== 'any' ? parseCountInput(els.viewsValueInput.value) : null
       },
       pages: YT.PAGE_TYPES.map((t) => t.id).filter((id) => editorPages.has(id)),
+      profiles: getProfiles().map((p) => p.id).filter((id) => editorProfiles.has(id)),
       schedule: {
         enabled: els.scheduleEnabledInput.checked,
         days: Array.from(editorScheduleDays).sort(),
@@ -593,6 +849,7 @@
   function closeRuleEditor() {
     editingRuleId = null;
     els.ruleForm.classList.add('hidden');
+    els.channelPicker.classList.add('hidden');
   }
 
   function updateChannelInputVisibility() {
@@ -941,6 +1198,15 @@
         info.appendChild(pagesLine);
       }
 
+      const ruleProfileNames = (Array.isArray(rule.profiles) ? rule.profiles : []).map(profileName).filter(Boolean);
+      if (ruleProfileNames.length > 0) {
+        const inProfile = YT.appliesInProfile(rule, appState.settings.activeProfile || '');
+        const profLine = document.createElement('div');
+        profLine.className = `rule-profiles${inProfile ? '' : ' is-off'}`;
+        profLine.textContent = `👤 ${ruleProfileNames.join(', ')} · ${inProfile ? 'active profile' : 'off in this profile'}`;
+        info.appendChild(profLine);
+      }
+
       if (YT.hasActiveSchedule(rule.schedule)) {
         const activeNow = YT.isScheduleActive(rule.schedule);
         const schedLine = document.createElement('div');
@@ -1258,6 +1524,27 @@
   });
   els.settingsShowBanner.addEventListener('change', async () => {
     appState.settings = await YT.saveSettings({ showBanner: els.settingsShowBanner.checked });
+  });
+  els.settingsShowBadge.addEventListener('change', async () => {
+    appState.settings = await YT.saveSettings({ showBadgeCount: els.settingsShowBadge.checked });
+  });
+  els.addProfileBtn.addEventListener('click', addProfile);
+  els.newProfileInput.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      addProfile();
+    }
+  });
+  els.openChannelPickerBtn.addEventListener('click', toggleChannelPicker);
+  els.channelPickerSearch.addEventListener('input', renderChannelPicker);
+  els.channelPickerSearch.addEventListener('keydown', (e) => {
+    if (e.key === 'Enter') e.preventDefault(); // inside the rule form: must not save the rule
+  });
+  els.channelValuesInput.addEventListener('input', () => {
+    if (!els.channelPicker.classList.contains('hidden')) renderChannelPicker();
+  });
+  els.channelPickerRefreshBtn.addEventListener('click', () => {
+    chrome.tabs.create({ url: CHANNELS_LIST_URL });
   });
   els.settingsMenuCopyTitle.addEventListener('change', async () => {
     appState.settings = await YT.saveSettings({

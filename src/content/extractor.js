@@ -926,6 +926,40 @@
     ]);
   }
 
+  // ---- Subscriptions list (youtube.com/feed/channels) -----------------------------------------
+
+  const SUBSCRIBED_CHANNEL_SELECTOR = 'ytd-channel-renderer';
+
+  /**
+   * Reads the channels listed on youtube.com/feed/channels ("All subscriptions"), as far as
+   * they are loaded: [{ name, handle, url }]. The page loads more as it is scrolled.
+   */
+  function extractSubscribedChannels(doc) {
+    const out = [];
+    const seen = new Set();
+    for (const el of doc.querySelectorAll(SUBSCRIBED_CHANNEL_SELECTOR)) {
+      if (el.closest && el.closest('[hidden]')) continue;
+      const name =
+        cleanText(queryFirst(el, ['#channel-title #text', 'ytd-channel-name #text', '#text.ytd-channel-name', '#channel-title'])) || '';
+      const link = queryFirst(el, ['a#main-link', 'a.channel-link', 'a[href^="/@"]', 'a[href*="/channel/"]', 'a[href*="/c/"]', 'a[href*="/user/"]']);
+      const href = link ? link.getAttribute('href') || '' : '';
+      const url = href ? (href.startsWith('http') ? href : `https://www.youtube.com${href.startsWith('/') ? '' : '/'}${href}`) : '';
+      let handle = parser.extractHandleFromUrl(url);
+      if (!handle) {
+        // Channels opened by ID show their handle in the metadata line ("@name • 1.2M subscribers").
+        const meta = cleanText(queryFirst(el, ['#subscribers', '#metadata', '#info'])) || '';
+        const m = meta.match(/(^|\s)(@[\w.\-]+)/);
+        if (m) handle = m[2];
+      }
+      if (!name && !handle) continue;
+      const key = (handle || url || name).toLowerCase();
+      if (seen.has(key)) continue;
+      seen.add(key);
+      out.push({ name: name || handle, handle, url });
+    }
+    return out;
+  }
+
   // ---- Self-diagnostics -------------------------------------------------------------------
 
   const DIAG_MIN_SAMPLE = 3;
@@ -1013,7 +1047,9 @@
     findMenuItemFor,
     findHideMenuItem,
     countVideoLinks,
-    assessExtraction
+    assessExtraction,
+    SUBSCRIBED_CHANNEL_SELECTOR,
+    extractSubscribedChannels
   };
 
   if (typeof module !== 'undefined' && module.exports) {

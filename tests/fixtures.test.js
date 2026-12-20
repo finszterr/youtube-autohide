@@ -8,7 +8,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const path = require('node:path');
-const { JSDOM } = require('jsdom');
+const { createDom, rewriteIdSelectors } = require('./fixtures/dom.js');
 const extractor = require('../src/content/extractor.js');
 const { runFixture, VIDEO_FIELDS } = require('./fixtures/run-extractor.js');
 
@@ -71,8 +71,17 @@ for (const name of fixtureNames) {
 // ---- Native Hide menu ----------------------------------------------------------------------
 
 function loadDoc(html) {
-  return new JSDOM(`<!DOCTYPE html><html><body>${html}</body></html>`).window.document;
+  return createDom(html).window.document;
 }
+
+test('fixture DOM resolves repeated #ids inside each card, as browsers do', () => {
+  assert.equal(rewriteIdSelectors('ytd-channel-name #text, a#video-title'), 'ytd-channel-name [id="text"], a[id="video-title"]');
+  assert.equal(rewriteIdSelectors('a[href*="#x"] #y'), 'a[href*="#x"] [id="y"]');
+  const doc = loadDoc('<div class="r"><b id="t"><i id="x">A</i></b></div><div class="r"><b id="t"><i id="x">B</i></b></div>');
+  const second = doc.querySelectorAll('.r')[1];
+  assert.equal(second.querySelector('#t #x').textContent, 'B');
+  assert.equal(second.querySelector('#x').closest('#t').parentElement, second);
+});
 
 const MENU_EN = fs.readFileSync(path.join(MENUS_DIR, 'menu-en.html'), 'utf8');
 

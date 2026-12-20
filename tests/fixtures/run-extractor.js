@@ -3,7 +3,7 @@
 // Runs extractor.js over a saved YouTube HTML fragment the way content.js does during a scan.
 // Shared by tests/fixtures.test.js and tests/fixtures/make-expected.js.
 
-const { JSDOM } = require('jsdom');
+const { createDom } = require('./dom.js');
 const extractor = require('../../src/content/extractor.js');
 
 // The fields a fixture's expectations are written in (DOM references are left out).
@@ -40,7 +40,7 @@ function pick(video) {
  *        matters on channel pages, where the channel comes from the URL and the page header
  */
 function runFixture(html, { pageType, pathname = '/' } = {}) {
-  const dom = new JSDOM(`<!DOCTYPE html><html><head><title>YouTube</title></head><body><ytd-app><ytd-page-manager>${html}</ytd-page-manager></ytd-app></body></html>`, {
+  const dom = createDom(`<ytd-app><ytd-page-manager>${html}</ytd-page-manager></ytd-app>`, {
     url: `https://www.youtube.com${pathname}`
   });
   const doc = dom.window.document;
