@@ -54,7 +54,7 @@
         [hidden] { display: none !important; }
       </style>
       <div class="card">
-        <div class="head"><span>YouTube AutoHide</span><button class="close" id="close" title="Close">✕</button></div>
+        <div class="head"><span>AutoHide for YouTube</span><button class="close" id="close" title="Close">✕</button></div>
         <div class="msg" id="msg"></div>
         <div class="row">
           <button class="primary" id="import">Import subscriptions</button>

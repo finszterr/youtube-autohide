@@ -1,8 +1,8 @@
 <p align="center">
-  <img src="icons/icon128.png" width="96" alt="YouTube AutoHide icon" />
+  <img src="icons/icon128.png" width="96" alt="AutoHide for YouTube icon" />
 </p>
 
-<h1 align="center">YouTube AutoHide</h1>
+<h1 align="center">AutoHide for YouTube</h1>
 
 <p align="center">
   Clean up your YouTube feed automatically: hide the videos you don't want to see,<br />
@@ -21,7 +21,7 @@
 ## What it does
 
 Your Subscriptions page is full of Shorts, livestream reruns, videos you've already watched and
-channels you only follow for one series. YouTube AutoHide runs your own filter rules on every
+channels you only follow for one series. AutoHide for YouTube runs your own filter rules on every
 page load and hides the matches, so the feed shows only what you actually want to watch.
 
 On the Subscriptions page it uses **YouTube's own ⋮ → Hide**, so hidden videos stay hidden on

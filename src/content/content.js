@@ -686,7 +686,7 @@
       if (YT.isContextInvalidatedError && YT.isContextInvalidatedError(err)) {
         retire();
       } else {
-        console.warn('[YouTube AutoHide] Scan error:', err);
+        console.warn('[AutoHide for YouTube] Scan error:', err);
       }
     } finally {
       isScanning = false;
@@ -707,7 +707,7 @@
     session.diagnostics = { ...result, stats };
     if (!result.ok && (!prev || prev.ok)) {
       console.warn(
-        '[YouTube AutoHide] Reading the page looks broken:',
+        '[AutoHide for YouTube] Reading the page looks broken:',
         result.issues.map((i) => i.message).join(' '),
         stats
       );
