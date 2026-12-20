@@ -312,6 +312,23 @@
     return found ? found.seconds : null;
   }
 
+  /**
+   * Which kind of YouTube page a path is: 'subscriptions', 'home', 'search', 'watch',
+   * 'channel', or null for pages the extension does not handle.
+   */
+  function getPageType(pathname) {
+    if (typeof pathname !== 'string') return null;
+    const path = pathname.replace(/\/+$/, '') || '/';
+    if (path === '/feed/subscriptions' || path.startsWith('/feed/subscriptions/')) return 'subscriptions';
+    if (path === '/') return 'home';
+    if (path === '/results') return 'search';
+    if (path === '/watch') return 'watch';
+    if (/^\/(@[^/]+|channel\/[^/]+|c\/[^/]+|user\/[^/]+)(\/(featured|videos|shorts|streams|search))?$/.test(path)) {
+      return 'channel';
+    }
+    return null;
+  }
+
   function formatCompactNumber(n) {
     if (!Number.isFinite(n)) return '';
     if (n >= 1e9) return `${+(n / 1e9).toFixed(1)}B`;
@@ -324,6 +341,7 @@
     parseViewCount,
     parseUploadAgeSeconds,
     findUploadAge,
+    getPageType,
     formatCompactNumber,
     isUpcomingIndicator,
     isStrictLiveIndicator,

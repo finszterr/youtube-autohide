@@ -3,7 +3,7 @@
 <head>
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
-  <title>YouTube Subscriptions AutoHide</title>
+  <title>YouTube AutoHide</title>
   <link rel="stylesheet" href="popup.css" />
 </head>
 <body>
@@ -13,7 +13,7 @@
         <img src="../../icons/icon48.png" alt="" class="logo" />
         <div>
           <h1 class="title">YT AutoHide</h1>
-          <p class="subtitle">Subscriptions Feed Filter</p>
+          <p class="subtitle">YouTube Video Filter</p>
         </div>
       </div>
       <label class="switch" title="Enable or pause auto-hiding">
@@ -65,9 +65,9 @@
           <span>Preview mode (dry-run: highlight matches without hiding)</span>
         </label>
 
-        <label class="checkbox-row preview-toggle-bar" title="Hide the YouTube Shorts shelf on the Subscriptions feed">
+        <label class="checkbox-row preview-toggle-bar" title="Hide the YouTube Shorts shelves on the pages AutoHide runs on">
           <input type="checkbox" id="quickHideShortsShelf" />
-          <span>Hide Shorts shelf on Subscriptions feed</span>
+          <span>Hide Shorts shelves</span>
         </label>
 
         <div class="quick-add-row" id="quickAddRow">
@@ -242,6 +242,13 @@
             </div>
           </div>
 
+          <!-- Pages Section -->
+          <div class="editor-section" id="rulePagesSection">
+            <div class="section-label">Apply on</div>
+            <div class="page-chip-list" id="rulePagesList"></div>
+            <div class="hint mt-6" id="rulePagesHint"></div>
+          </div>
+
           <!-- Schedule Section -->
           <div class="editor-section" id="scheduleSection">
             <label class="checkbox-row">
@@ -321,10 +328,19 @@
       <!-- SETTINGS TAB -->
       <section id="tab-settings" class="tab-panel">
         <div class="card settings-card">
+          <div class="setting-title">Pages</div>
+          <div class="setting-desc">
+            Where filters run. Outside Subscriptions, videos are hidden in the page only and are not
+            added to the Hidden list.
+          </div>
+          <div class="page-toggle-list mt-6" id="settingsPagesList"></div>
+        </div>
+
+        <div class="card settings-card">
           <div class="field">
             <label for="settingsHideMode">Hide action mode</label>
             <select id="settingsHideMode">
-              <option value="native">Real YouTube Hide (clicks ⋮ → Hide)</option>
+              <option value="native">Real YouTube Hide on Subscriptions (clicks ⋮ → Hide)</option>
               <option value="dom">Hide visually on page only (CSS)</option>
             </select>
           </div>
@@ -336,7 +352,7 @@
 
           <label class="checkbox-row">
             <input type="checkbox" id="settingsHideShortsShelf" />
-            <span>Hide Shorts shelf on Subscriptions feed</span>
+            <span>Hide Shorts shelves</span>
           </label>
 
           <label class="checkbox-row">
@@ -350,7 +366,7 @@
           </div>
 
           <div class="field">
-            <label for="settingsMaxVideos">Max videos to inspect before stopping (default 30)</label>
+            <label for="settingsMaxVideos">Max videos to inspect on Subscriptions before stopping (default 30)</label>
             <input type="number" id="settingsMaxVideos" min="1" max="1000" value="30" />
           </div>
 

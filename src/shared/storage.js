@@ -222,6 +222,11 @@
     const maxNum = parseInt(merged.maxVideos, 10);
     merged.maxVideos = Number.isFinite(maxNum) && maxNum >= 1 ? Math.min(maxNum, 1000) : DEFAULT_SETTINGS.maxVideos;
     merged.historyLimit = clampHistoryLimit(merged.historyLimit);
+    const savedPages = raw && raw.pages && typeof raw.pages === 'object' ? raw.pages : {};
+    merged.pages = { ...DEFAULT_SETTINGS.pages };
+    for (const key of Object.keys(merged.pages)) {
+      if (key in savedPages) merged.pages[key] = Boolean(savedPages[key]);
+    }
     return merged;
   }
 

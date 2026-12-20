@@ -15,6 +15,23 @@
   const HISTORY_LIMIT_MIN = 100;
   const HISTORY_LIMIT_MAX = 50000;
 
+  // Pages the extension can work on. Only Subscriptions is on by default.
+  const PAGE_TYPES = Object.freeze([
+    { id: 'subscriptions', label: 'Subscriptions' },
+    { id: 'home', label: 'Home' },
+    { id: 'search', label: 'Search results' },
+    { id: 'watch', label: 'Watch page (related videos)' },
+    { id: 'channel', label: 'Channel pages' }
+  ]);
+
+  const DEFAULT_PAGES = Object.freeze({
+    subscriptions: true,
+    home: false,
+    search: false,
+    watch: false,
+    channel: false
+  });
+
   const DEFAULT_SETTINGS = Object.freeze({
     enabled: true,
     maxVideos: 30,
@@ -29,7 +46,8 @@
     menuShowCopyTitle: true,
     menuShowCopyHandle: true,
     menuShowCreateFilter: true,
-    historyLimit: 5000
+    historyLimit: 5000,
+    pages: DEFAULT_PAGES
   });
 
   function generateId(prefix = 'rule') {
@@ -44,6 +62,10 @@
       action: overrides.action === 'keep' ? 'keep' : 'hide',
       enabled: overrides.enabled !== undefined ? Boolean(overrides.enabled) : true,
       createdAt: overrides.createdAt || Date.now(),
+      // Pages this rule applies on; empty means every page enabled in Settings.
+      pages: Array.isArray(overrides.pages)
+        ? overrides.pages.filter((p) => PAGE_TYPES.some((t) => t.id === p))
+        : [],
       channel: {
         mode: 'any',
         values: [],
@@ -114,6 +136,8 @@
   const exported = {
     STORAGE_KEYS,
     DEFAULT_SETTINGS,
+    PAGE_TYPES,
+    DEFAULT_PAGES,
     HISTORY_LIMIT_MIN,
     HISTORY_LIMIT_MAX,
     AGE_UNIT_SECONDS,

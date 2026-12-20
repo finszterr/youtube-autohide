@@ -1,8 +1,8 @@
 {
   "manifest_version": 3,
-  "name": "YouTube Subscriptions AutoHide",
+  "name": "YouTube AutoHide",
   "version": "1.0.0",
-  "description": "Automatically hide videos on youtube.com/feed/subscriptions using channel, title, and video length filters, with hidden video history.",
+  "description": "Automatically hide unwanted videos on YouTube with custom filters: on the Subscriptions page, Home, search results and more.",
   "permissions": [
     "storage",
     "unlimitedStorage",
@@ -15,7 +15,7 @@
   },
   "action": {
     "default_popup": "src/popup/popup.html",
-    "default_title": "YouTube Subscriptions AutoHide",
+    "default_title": "YouTube AutoHide",
     "default_icon": {
       "16": "icons/icon16.png",
       "48": "icons/icon48.png",

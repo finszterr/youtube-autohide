@@ -635,3 +635,94 @@ test('extractor finds the upload age when views and age share one element or onl
   assert.equal(a.uploadedText, '5 days ago');
   assert.equal(a.viewCount, null, 'view counts are not taken from the aria-label');
 });
+
+test('getFeedRoot picks the visible container for each page type', () => {
+  const related = makeEl('div', { id: 'related' }, '', [
+    makeEl('ytd-compact-video-renderer', {}, '', [
+      makeEl('a', { id: 'thumbnail', href: '/watch?v=rel00000001' }, ''),
+      makeEl('span', { id: 'video-title' }, 'Related video')
+    ])
+  ]);
+  const watch = makeEl('ytd-watch-flexy', {}, '', [related]);
+  const hiddenHome = makeEl('ytd-browse', { 'page-subtype': 'home', hidden: '' }, '', []);
+  const doc = makeEl('html', {}, '', [hiddenHome, watch]);
+  doc.querySelector = (sel) => doc.querySelectorAll(sel)[0] || null;
+
+  assert.equal(extractor.getFeedRoot(doc, 'watch'), related);
+  assert.equal(extractor.getFeedRoot(doc, 'search'), null);
+  const cards = extractor.findVideoCards(doc, 'watch');
+  assert.equal(cards.length, 1);
+  const v = extractor.extractVideoFromCard(cards[0]);
+  assert.equal(v.videoId, 'rel00000001');
+  assert.equal(v.title, 'Related video');
+});
+
+test('channel-page lockups: views from the accessible label, no view text as channel name', () => {
+  const card = makeEl('ytd-rich-item-renderer', {}, '', [
+    makeEl('yt-lockup-view-model', {}, '', [
+      makeEl(
+        'a',
+        { class: 'yt-lockup-metadata-view-model__title', href: '/watch?v=bori2980000' },
+        'Orbán Gáspár lehet a legnagyobb show | Borízű hang #298'
+      ),
+      makeEl('yt-content-metadata-view-model', {}, '', [
+        makeEl('div', { class: 'yt-content-metadata-view-model__metadata-row' }, '', [
+          makeEl('span', { 'aria-label': '38 ezer megtekintés' }, '38 E'),
+          makeEl('span', { 'aria-label': '5 nappal ezelőtt' }, '5 napja')
+        ])
+      ])
+    ])
+  ]);
+  const v = extractor.extractVideoFromCard(card);
+  assert.equal(v.title, 'Orbán Gáspár lehet a legnagyobb show | Borízű hang #298');
+  assert.equal(v.viewCount, 38000);
+  assert.equal(v.uploadAgeSeconds, 5 * 86400);
+  assert.equal(v.channelName, '', 'the "38 E" count is not a channel name');
+
+  const engine = require('../src/shared/filter-engine.js');
+  const { createDefaultRule } = require('../src/shared/constants.js');
+  const rule = createDefaultRule({ titleConditions: [{ mode: 'contains', value: 'borízű' }] });
+  assert.equal(engine.evaluateVideo(v, [rule], { pageType: 'channel' }).action, 'hide');
+});
+
+test('on a channel page the channel name comes from the page header', () => {
+  const header = makeEl('yt-page-header-view-model', {}, '', [makeEl('h1', {}, '444.hu')]);
+  const doc = makeEl('html', {}, '', [header]);
+  doc.querySelector = (sel) => doc.querySelectorAll(sel)[0] || null;
+  doc.title = '444.hu - YouTube';
+  assert.equal(extractor.getChannelPageName(doc), '444.hu');
+
+  const titleOnly = makeEl('html', {}, '', []);
+  titleOnly.querySelector = () => null;
+  titleOnly.title = '444.hu - YouTube';
+  assert.equal(extractor.getChannelPageName(titleOnly), '444.hu');
+
+  const saved = { document: globalThis.document, location: globalThis.location };
+  globalThis.document = doc;
+  globalThis.location = { pathname: '/@negynegynegy/videos' };
+  try {
+    const card = makeEl('ytd-rich-item-renderer', {}, '', [
+      makeEl('yt-lockup-view-model', {}, '', [
+        makeEl('a', { class: 'yt-lockup-metadata-view-model__title', href: '/watch?v=bori2980000' }, 'Borízű hang #298'),
+        makeEl('yt-content-metadata-view-model', {}, '', [
+          makeEl('div', { class: 'yt-content-metadata-view-model__metadata-row' }, '', [
+            makeEl('span', { 'aria-label': '38 ezer megtekintés' }, '38 E')
+          ])
+        ])
+      ])
+    ]);
+    const v = extractor.extractVideoFromCard(card);
+    assert.equal(v.channelName, '444.hu');
+    assert.equal(v.channelHandle, '@negynegynegy');
+
+    const engine = require('../src/shared/filter-engine.js');
+    const { createDefaultRule } = require('../src/shared/constants.js');
+    for (const value of ['444.hu', '@negynegynegy', 'negynegynegy']) {
+      const rule = createDefaultRule({ channel: { mode: 'is', values: [value] } });
+      assert.equal(engine.evaluateRule(v, rule).matched, true, value);
+    }
+  } finally {
+    globalThis.document = saved.document;
+    globalThis.location = saved.location;
+  }
+});

@@ -352,11 +352,20 @@
     return parts.join(' AND ') || 'Empty rule';
   }
 
+  /** A rule with no pages listed applies everywhere; otherwise only on the listed pages. */
+  function appliesOnPage(rule, pageType) {
+    if (!pageType || !rule || !Array.isArray(rule.pages) || rule.pages.length === 0) return true;
+    return rule.pages.includes(pageType);
+  }
+
   function evaluateRule(video, rule, options = {}) {
     if (!rule || !rule.enabled || !isRuleConfigured(rule)) {
       return { matched: false, reason: '' };
     }
     if (!options.ignoreSchedule && !isScheduleActive(rule.schedule, options.now || new Date())) {
+      return { matched: false, reason: '' };
+    }
+    if (!appliesOnPage(rule, options.pageType)) {
       return { matched: false, reason: '' };
     }
     const channelOk = evaluateChannelRule(video, rule.channel);
@@ -383,7 +392,7 @@
     const whitelistedIds = options.whitelistedIds || new Set();
     const hiddenIds = options.hiddenIds || new Set();
     const rehideStored = options.rehideStored !== undefined ? Boolean(options.rehideStored) : true;
-    const ruleOptions = { now: options.now };
+    const ruleOptions = { now: options.now, pageType: options.pageType };
 
     if (video.videoId && whitelistedIds.has(video.videoId)) {
       return { action: 'keep', whitelisted: true, reason: 'Restored by user' };
@@ -454,6 +463,7 @@
     hasActiveSchedule,
     isScheduleActive,
     summarizeSchedule,
+    appliesOnPage,
     isRuleConfigured,
     evaluateChannelRule,
     evaluateTitleRule,

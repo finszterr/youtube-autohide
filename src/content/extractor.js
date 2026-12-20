@@ -10,6 +10,7 @@
     'ytd-rich-item-renderer',
     'ytd-grid-video-renderer',
     'ytd-video-renderer',
+    'ytd-compact-video-renderer',
     'yt-lockup-view-model'
   ].join(', ');
 
@@ -81,8 +82,37 @@
     return doc.querySelector('ytd-page-manager') || doc.body || doc;
   }
 
-  function findVideoCards(doc) {
-    const rootEl = getSubscriptionsRoot(doc);
+  // The visible container of each page type. YouTube keeps earlier pages in the DOM (hidden),
+  // so the :not([hidden]) variant comes first.
+  const FEED_ROOTS = {
+    subscriptions: ['ytd-browse[page-subtype="subscriptions"]:not([hidden])', 'ytd-browse[page-subtype="subscriptions"]'],
+    home: ['ytd-browse[page-subtype="home"]:not([hidden])', 'ytd-browse[page-subtype="home"]', 'ytd-browse:not([hidden])'],
+    // Channel tabs have used more than one page-subtype; the visible browse page is the fallback.
+    channel: [
+      'ytd-browse[page-subtype="channels"]:not([hidden])',
+      'ytd-browse[page-subtype="channel"]:not([hidden])',
+      'ytd-browse:not([hidden])'
+    ],
+    search: ['ytd-search:not([hidden])', 'ytd-search'],
+    watch: ['ytd-watch-flexy:not([hidden]) #related', 'ytd-watch-flexy #related', '#related']
+  };
+
+  /**
+   * The element holding the video cards of the given page type. Only the Subscriptions page
+   * falls back to the whole page; elsewhere nothing is returned until YouTube renders it, so
+   * unrelated parts of the page (player, comments) are never scanned.
+   */
+  function getFeedRoot(doc, pageType = 'subscriptions') {
+    if (pageType === 'subscriptions') return getSubscriptionsRoot(doc);
+    for (const sel of FEED_ROOTS[pageType] || []) {
+      const el = doc.querySelector(sel);
+      if (el) return el;
+    }
+    return null;
+  }
+
+  function findVideoCards(doc, pageType = 'subscriptions') {
+    const rootEl = getFeedRoot(doc, pageType);
     if (!rootEl) return [];
     const all = Array.from(rootEl.querySelectorAll(VIDEO_CARD_SELECTOR));
     // Keep only top-level visible video cards so nested renderers aren't counted twice.
@@ -106,6 +136,16 @@
       }
     }
     return cardEl;
+  }
+
+  function looksLikeViewsOrAge(text) {
+    return (
+      /^[•·|]$/.test(text) ||
+      // A bare count such as "38 E", "1.2K" or "3,4 M" (the word "views" is only in the label)
+      /^\d+(?:[.,]\d+)?\s*(?:k|m|b|e|ezer|mrd|mio|tsd)?\.?$/i.test(text) ||
+      parser.parseViewCount(text) !== null ||
+      parser.parseUploadAgeSeconds(text) !== null
+    );
   }
 
   function isInsideThumbnail(el) {
@@ -268,7 +308,8 @@
       for (const el of textCandidates) {
         if (typeof el.closest === 'function' && el.closest('[hidden]')) continue;
         const txt = cleanText(el);
-        if (txt && !looksLikeOnlyDuration(txt)) {
+        // On channel pages the metadata row holds only "12K views • 3 days ago": not a name.
+        if (txt && !looksLikeOnlyDuration(txt) && !looksLikeViewsOrAge(txt)) {
           channelName = txt;
           break;
         }
@@ -289,11 +330,39 @@
       channelHandle = parser.extractHandleFromUrl(location.pathname);
     }
 
+    // Cards on a channel's own page carry no channel; take its name from the page header
+    // ("444.hu" for /@negynegynegy), so name-based channel rules match there too.
+    if (!channelName && typeof document !== 'undefined' && typeof location !== 'undefined' &&
+        parser.getPageType(location.pathname) === 'channel') {
+      channelName = getChannelPageName(document);
+    }
+
     return { channelName, channelHandle, channelUrl: fullChannelUrl };
   }
 
-  function findShortsShelves(doc) {
-    const rootEl = getSubscriptionsRoot(doc);
+  const CHANNEL_HEADER_NAME_SELECTORS = [
+    'ytd-browse:not([hidden]) yt-page-header-view-model h1',
+    'ytd-browse:not([hidden]) yt-dynamic-text-view-model h1',
+    'ytd-browse:not([hidden]) #page-header h1',
+    'ytd-browse:not([hidden]) ytd-c4-tabbed-header-renderer #channel-name #text',
+    'yt-page-header-view-model h1',
+    'ytd-c4-tabbed-header-renderer #channel-name #text'
+  ];
+
+  /** The channel name shown in a channel page's header, or '' if it is not rendered yet. */
+  function getChannelPageName(doc) {
+    for (const sel of CHANNEL_HEADER_NAME_SELECTORS) {
+      const el = doc.querySelector(sel);
+      const name = cleanText(el);
+      if (name) return name;
+    }
+    // The tab title ("444.hu - YouTube") as a last resort.
+    const title = String(doc.title || '').replace(/\s+-\s+YouTube\s*$/i, '').trim();
+    return title && title !== 'YouTube' ? title : '';
+  }
+
+  function findShortsShelves(doc, pageType = 'subscriptions') {
+    const rootEl = getFeedRoot(doc, pageType);
     if (!rootEl) return [];
     return Array.from(
       rootEl.querySelectorAll('ytd-rich-shelf-renderer[is-shorts], ytd-reel-shelf-renderer')
@@ -373,6 +442,17 @@
         }
       }
     };
+
+    // Newer layouts show only "38 E" next to a play icon; the full "38 ezer megtekintés" /
+    // "38K views" is in the accessible label, so labels are read first.
+    for (const el of queryAll(cardEl, [
+      'yt-content-metadata-view-model [aria-label]',
+      '[class*="ContentMetadataViewModel" i] [aria-label]',
+      '[class*="content-metadata-view-model" i] [aria-label]'
+    ])) {
+      consider(el.getAttribute('aria-label') || '');
+      if (done()) return result;
+    }
 
     for (const el of pieces) {
       // Skip wrapper spans whose text spans the whole line; their children are visited too.
@@ -734,6 +814,8 @@
     THUMBNAIL_CONTAINER_SELECTOR,
     DEFAULT_HIDE_LABELS,
     getSubscriptionsRoot,
+    getFeedRoot,
+    getChannelPageName,
     findVideoCards,
     findShortsShelves,
     isInsideShortsShelf,

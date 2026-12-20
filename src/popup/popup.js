@@ -14,6 +14,15 @@
   let editingRuleId = null;
   let editorTitleConditions = [];
   let editorScheduleDays = new Set();
+  let editorPages = new Set();
+
+  const PAGE_SHORT_LABELS = {
+    subscriptions: 'Subscriptions',
+    home: 'Home',
+    search: 'Search',
+    watch: 'Watch page',
+    channel: 'Channels'
+  };
   let clearHiddenArmed = false;
   let clearHiddenTimer = null;
   let latestActiveTabStatus = null;
@@ -103,7 +112,10 @@
     clearWhitelistBtn: document.getElementById('clearWhitelistBtn'),
     exportConfigBtn: document.getElementById('exportConfigBtn'),
     importConfigInput: document.getElementById('importConfigInput'),
-    settingsFeedback: document.getElementById('settingsFeedback')
+    settingsFeedback: document.getElementById('settingsFeedback'),
+    settingsPagesList: document.getElementById('settingsPagesList'),
+    rulePagesList: document.getElementById('rulePagesList'),
+    rulePagesHint: document.getElementById('rulePagesHint')
   };
 
   function getActiveTab() {
@@ -138,24 +150,53 @@
     const tab = await getActiveTab();
     els.statusActions.textContent = '';
 
-    const isSubUrl =
-      tab &&
-      typeof tab.url === 'string' &&
-      tab.url.startsWith('https://www.youtube.com/feed/subscriptions');
+    const isYouTubeUrl =
+      tab && typeof tab.url === 'string' && tab.url.startsWith('https://www.youtube.com/');
 
     if (tab && tab.id) {
       const status = await sendTabMessage(tab.id, { type: 'GET_STATUS' });
-      if (status && status.isSubscriptionsPage) {
+      // Older content scripts (before Pages existed) only report isSubscriptionsPage.
+      const isActive = status && (status.isActivePage !== undefined ? status.isActivePage : status.isSubscriptionsPage);
+      const pageName = status && status.pageType ? PAGE_SHORT_LABELS[status.pageType] : '';
+
+      if (status && !isActive && status.pageType) {
+        latestActiveTabStatus = null;
+        els.statusText.textContent = `Off on ${pageName}`;
+        const enableBtn = document.createElement('button');
+        enableBtn.className = 'btn btn-secondary btn-sm';
+        enableBtn.textContent = `Enable on ${pageName}`;
+        enableBtn.title = 'Turn AutoHide on for this kind of page (Settings → Pages)';
+        enableBtn.addEventListener('click', async () => {
+          appState.settings = await YT.saveSettings({
+            pages: { ...appState.settings.pages, [status.pageType]: true }
+          });
+          renderHeaderAndSettings();
+          setTimeout(refreshActiveTabStatus, 400);
+        });
+        els.statusActions.appendChild(enableBtn);
+        return;
+      }
+
+      if (status && !status.pageType && status.isActivePage !== undefined) {
+        latestActiveTabStatus = null;
+        els.statusText.textContent = 'AutoHide does not run on this page';
+        return;
+      }
+
+      if (status && isActive) {
         latestActiveTabStatus = status;
+        const onPage = pageName ? ` on ${pageName}` : '';
+        const showLimit = status.pageType === 'subscriptions' || !status.pageType;
+        const counted = showLimit ? `${status.inspectedCount}/${status.maxVideos}` : `${status.inspectedCount}`;
         if (!status.enabled) {
-          els.statusText.textContent = 'Paused on Subscriptions feed';
+          els.statusText.textContent = `Paused${onPage}`;
         } else if (status.lastError) {
           els.statusText.textContent = `Warning: ${status.lastError}`;
         } else if (status.dryRunMode) {
-          els.statusText.textContent = `Preview: ${status.previewCount ?? 0} would hide (${status.inspectedCount}/${status.maxVideos} checked)`;
+          els.statusText.textContent = `Preview${onPage}: ${status.previewCount ?? 0} would hide (${counted} checked)`;
         } else {
-          const limitNote = status.stoppedAtLimit ? ' · limit' : '';
-          els.statusText.textContent = `Active: ${status.hiddenCount} hidden (${status.inspectedCount}/${status.maxVideos}${limitNote})`;
+          const limitNote = showLimit && status.stoppedAtLimit ? ' · limit' : '';
+          els.statusText.textContent = `Active${onPage}: ${status.hiddenCount} hidden (${counted} checked${limitNote})`;
         }
 
         const inspectBtn = document.createElement('button');
@@ -187,12 +228,12 @@
 
     latestActiveTabStatus = null;
 
-    if (isSubUrl) {
-      els.statusText.textContent = 'Reload Subscriptions tab to activate';
+    if (isYouTubeUrl) {
+      els.statusText.textContent = 'Reload the YouTube tab to activate';
       return;
     }
 
-    els.statusText.textContent = 'Not on YouTube Subscriptions';
+    els.statusText.textContent = 'Not on YouTube';
     const openBtn = document.createElement('button');
     openBtn.className = 'btn btn-secondary btn-sm';
     openBtn.textContent = 'Open Feed';
@@ -208,7 +249,9 @@
 
     const summary = document.createElement('div');
     summary.className = 'hint';
-    summary.textContent = `Cards found on page: ${status.totalCardsFound ?? 0} · Inspected: ${status.inspectedCount ?? 0}/${status.maxVideos ?? 30}`;
+    const limitPart =
+      status.pageType && status.pageType !== 'subscriptions' ? '' : `/${status.maxVideos ?? 30}`;
+    summary.textContent = `Cards found on page: ${status.totalCardsFound ?? 0} · Inspected: ${status.inspectedCount ?? 0}${limitPart}`;
     els.scanSamplesList.appendChild(summary);
 
     if (samples.length === 0) {
@@ -290,12 +333,62 @@
     els.settingsMenuCopyHandle.checked = s.menuShowCopyHandle !== false;
     els.settingsMenuCreateFilter.checked = s.menuShowCreateFilter !== false;
 
+    renderPageToggles();
+
     const activeCount = appState.filters.filter((r) => r.enabled).length;
     els.filtersCountBadge.textContent = String(activeCount);
     els.hiddenCountBadge.textContent = String(appState.hiddenVideos.length);
 
     const wlCount = appState.whitelist.length;
     els.whitelistCountText.textContent = `${wlCount} restored video${wlCount === 1 ? '' : 's'}`;
+  }
+
+  function renderPageToggles() {
+    const pages = appState.settings.pages || YT.DEFAULT_PAGES;
+    els.settingsPagesList.textContent = '';
+    for (const { id, label } of YT.PAGE_TYPES) {
+      const row = document.createElement('label');
+      row.className = 'checkbox-row';
+      const input = document.createElement('input');
+      input.type = 'checkbox';
+      input.checked = Boolean(pages[id]);
+      input.addEventListener('change', async () => {
+        appState.settings = await YT.saveSettings({
+          pages: { ...appState.settings.pages, [id]: input.checked }
+        });
+        renderRulePageChips();
+        setTimeout(refreshActiveTabStatus, 400);
+      });
+      const text = document.createElement('span');
+      text.textContent = label;
+      row.append(input, text);
+      els.settingsPagesList.appendChild(row);
+    }
+  }
+
+  function renderRulePageChips() {
+    const enabledPages = appState.settings.pages || YT.DEFAULT_PAGES;
+    els.rulePagesList.textContent = '';
+    for (const { id } of YT.PAGE_TYPES) {
+      const chip = document.createElement('button');
+      chip.type = 'button';
+      chip.className = `page-chip${editorPages.has(id) ? ' active' : ''}${enabledPages[id] ? '' : ' is-off'}`;
+      chip.textContent = PAGE_SHORT_LABELS[id];
+      chip.title = enabledPages[id] ? '' : 'This page is turned off in Settings → Pages';
+      chip.addEventListener('click', () => {
+        if (editorPages.has(id)) editorPages.delete(id);
+        else editorPages.add(id);
+        renderRulePageChips();
+      });
+      els.rulePagesList.appendChild(chip);
+    }
+    const offSelected = [...editorPages].filter((id) => !enabledPages[id]);
+    els.rulePagesHint.textContent =
+      editorPages.size === 0
+        ? 'None selected: the rule applies on every page turned on in Settings → Pages.'
+        : offSelected.length > 0
+        ? `Turned off in Settings → Pages: ${offSelected.map((id) => PAGE_SHORT_LABELS[id]).join(', ')}.`
+        : 'The rule applies only on the selected pages.';
   }
 
   // ---- Rule Editor ----
@@ -381,6 +474,9 @@
     els.viewsValueInput.value =
       views.value !== null && views.value !== undefined ? YT.formatCompactNumber(Number(views.value)) : '';
 
+    editorPages = new Set(Array.isArray(rule.pages) ? rule.pages : []);
+    renderRulePageChips();
+
     const sched = rule.schedule || {};
     els.scheduleEnabledInput.checked = Boolean(sched.enabled);
     els.scheduleStartInput.value = sched.start || '09:00';
@@ -442,6 +538,7 @@
         mode: viewsMode,
         value: viewsMode !== 'any' ? parseCountInput(els.viewsValueInput.value) : null
       },
+      pages: YT.PAGE_TYPES.map((t) => t.id).filter((id) => editorPages.has(id)),
       schedule: {
         enabled: els.scheduleEnabledInput.checked,
         days: Array.from(editorScheduleDays).sort(),
@@ -617,8 +714,8 @@
         ? latestActiveTabStatus.samples
         : [];
 
-    if (!latestActiveTabStatus || !latestActiveTabStatus.isSubscriptionsPage) {
-      els.rulePreviewSummary.textContent = 'Open YouTube Subscriptions to preview rule matches.';
+    if (!latestActiveTabStatus) {
+      els.rulePreviewSummary.textContent = 'Open a YouTube page AutoHide runs on to preview rule matches.';
       return;
     }
     if (samples.length === 0) {
@@ -815,6 +912,13 @@
           : 'Paused';
 
       info.append(title, sub);
+
+      if (Array.isArray(rule.pages) && rule.pages.length > 0) {
+        const pagesLine = document.createElement('div');
+        pagesLine.className = 'rule-pages';
+        pagesLine.textContent = `📄 Only on: ${rule.pages.map((id) => PAGE_SHORT_LABELS[id] || id).join(', ')}`;
+        info.appendChild(pagesLine);
+      }
 
       if (YT.hasActiveSchedule(rule.schedule)) {
         const activeNow = YT.isScheduleActive(rule.schedule);

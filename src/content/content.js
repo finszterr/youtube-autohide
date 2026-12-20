@@ -103,11 +103,26 @@
     };
   }
 
+  function currentPageType() {
+    return YT.getPageType(location.pathname);
+  }
+
   function isSubscriptionsPage() {
-    return (
-      location.pathname === '/feed/subscriptions' ||
-      location.pathname.startsWith('/feed/subscriptions/')
-    );
+    return currentPageType() === 'subscriptions';
+  }
+
+  /** The current page is one the user turned on in Settings → Pages. */
+  function isActivePage() {
+    const type = currentPageType();
+    return Boolean(type && state.settings.pages && state.settings.pages[type]);
+  }
+
+  // The "Max videos to inspect" limit is about the Subscriptions page, where hiding goes through
+  // YouTube's menu one video at a time. Other pages hide in the page only, which is cheap, so
+  // they are checked as far as the user scrolls (with a safety cap).
+  const OTHER_PAGES_LIMIT = 1000;
+  function currentLimit() {
+    return isSubscriptionsPage() ? state.settings.maxVideos : OTHER_PAGES_LIMIT;
   }
 
   async function loadExtensionState() {
@@ -176,7 +191,7 @@
 
   function applyShortsShelfVisibility() {
     if (!YT.findShortsShelves) return;
-    const shelves = YT.findShortsShelves(document);
+    const shelves = YT.findShortsShelves(document, currentPageType());
     const shouldHide =
       state.settings.enabled && !state.settings.dryRunMode && Boolean(state.settings.hideShortsShelf);
     for (const shelf of shelves) {
@@ -236,7 +251,7 @@
   }
 
   function scheduleScan(delayMs = 180) {
-    if (!isAlive() || !isSubscriptionsPage()) return;
+    if (!isAlive() || !isActivePage()) return;
     if (scanTimer) clearTimeout(scanTimer);
     scanTimer = setTimeout(() => {
       scanTimer = null;
@@ -320,7 +335,7 @@
   });
 
   async function runScan() {
-    if (isScanning || !isAlive() || !isSubscriptionsPage()) return;
+    if (isScanning || !isAlive() || !isActivePage()) return;
     isScanning = true;
     try {
       if (!state.settings.enabled) {
@@ -345,9 +360,10 @@
         session.previewMatchSet.clear();
       }
 
-      const cards = YT.findVideoCards(document);
+      const pageType = currentPageType();
+      const cards = YT.findVideoCards(document, pageType);
       session.totalCardsFound = cards.length;
-      const maxVideos = state.settings.maxVideos;
+      const maxVideos = currentLimit();
       const needDurationWait = hasAnyActiveLengthFilter();
       const newlyHiddenRecords = [];
       const temporaryHits = [];
@@ -397,7 +413,9 @@
         const decision = YT.evaluateVideo(video, state.filters, {
           whitelistedIds: state.whitelistedIds,
           hiddenIds: state.hiddenIds,
-          rehideStored: state.settings.rehideStored
+          // The history belongs to the Subscriptions page; other pages only follow the rules.
+          rehideStored: state.settings.rehideStored && pageType === 'subscriptions',
+          pageType
         });
 
         session.inspectedSamples.set(key, {
@@ -434,14 +452,17 @@
           continue;
         }
 
-        // A scheduled rule hides only inside its time window, so it hides in the page only and
-        // stays out of the history; otherwise the video would not come back when the window ends.
+        // Hidden in the page only, and kept out of the history:
+        // - on pages other than Subscriptions, where YouTube's menu offers "Not interested"
+        //   (which would train recommendations) instead of Hide, and where a page-limited rule
+        //   must not spill over to Subscriptions through the history;
+        // - for scheduled rules, so the video comes back when the time window ends.
         const isTemporaryHide =
           decision.action === 'hide' &&
           !decision.fromHistory &&
           decision.rule &&
-          YT.hasActiveSchedule &&
-          YT.hasActiveSchedule(decision.rule.schedule);
+          (pageType !== 'subscriptions' ||
+            (YT.hasActiveSchedule && YT.hasActiveSchedule(decision.rule.schedule)));
 
         if (isTemporaryHide) {
           applyVisibility(video, true, decision.reason, 'dom');
@@ -858,13 +879,22 @@
     scheduleScan(50);
   }
 
-  function startObserver() {
+  let observerRetryTimer = null;
+
+  function startObserver(attempt = 0) {
     stopObserver();
-    const target = YT.getSubscriptionsRoot(document) || document.body;
-    if (!target) return;
+    const pageType = currentPageType();
+    const target = YT.getFeedRoot(document, pageType) || (pageType === 'subscriptions' ? document.body : null);
+    if (!target) {
+      // Search results and related videos render a moment after navigation; wait for them
+      // instead of watching the whole page (the player alone changes constantly).
+      if (attempt < 20) observerRetryTimer = setTimeout(() => startObserver(attempt + 1), 500);
+      return;
+    }
+    if (attempt > 0) scheduleScan(50);
 
     observer = new MutationObserver((mutations) => {
-      if (!isSubscriptionsPage()) return;
+      if (!isActivePage()) return;
       for (const m of mutations) {
         if (!m.addedNodes || m.addedNodes.length === 0) continue;
         for (const node of m.addedNodes) {
@@ -885,6 +915,10 @@
   }
 
   function stopObserver() {
+    if (observerRetryTimer) {
+      clearTimeout(observerRetryTimer);
+      observerRetryTimer = null;
+    }
     if (observer) {
       observer.disconnect();
       observer = null;
@@ -951,7 +985,7 @@
           session.inspectedOrder.map((id) => session.inspectedSamples.get(id)).filter(Boolean),
         onFilterSaved: async () => {
           await loadExtensionState();
-          if (isSubscriptionsPage()) {
+          if (isActivePage()) {
             resetAndRescan();
           }
         }
@@ -1017,10 +1051,13 @@
     }, 1500);
   }
 
+  let pageSessionActive = false;
+
   async function handleNavigation() {
     await loadExtensionState();
+    pageSessionActive = isActivePage();
 
-    if (!isSubscriptionsPage()) {
+    if (!pageSessionActive) {
       sessionGeneration += 1;
       nativeHideQueue = [];
       stopObserver();
@@ -1045,9 +1082,11 @@
   function getStatusPayload() {
     return {
       isSubscriptionsPage: isSubscriptionsPage(),
+      pageType: currentPageType(),
+      isActivePage: isActivePage(),
       enabled: state.settings.enabled,
       dryRunMode: Boolean(state.settings.dryRunMode),
-      maxVideos: state.settings.maxVideos,
+      maxVideos: currentLimit(),
       totalCardsFound: session.totalCardsFound,
       inspectedCount: session.inspectedSet.size,
       hiddenCount: session.hiddenSet.size,
@@ -1063,7 +1102,17 @@
     chrome.storage.onChanged.addListener(async (changes, areaName) => {
       if ((areaName !== 'local' && areaName !== 'sync') || !isAlive()) return;
       await loadExtensionState();
-      if (!isSubscriptionsPage()) return;
+
+      // This page was just switched on or off in Settings → Pages.
+      if (isActivePage() !== pageSessionActive) {
+        if (!isActivePage()) {
+          unhideAllDom();
+          clearAllPreviewMarkers();
+        }
+        handleNavigation();
+        return;
+      }
+      if (!isActivePage()) return;
 
       if (changes[YT.STORAGE_KEYS.RESCAN_NONCE]) {
         resetAndRescan();
@@ -1078,7 +1127,7 @@
       ) {
         session.pendingDurationRetries.clear();
         // Re-evaluate inspected videos and allow higher limit if maxVideos increased
-        if (session.inspectedSet.size < state.settings.maxVideos) {
+        if (session.inspectedSet.size < currentLimit()) {
           session.stoppedAtLimit = false;
         }
         scheduleScan(60);
@@ -1180,9 +1229,9 @@
     if (sig === lastScheduleSignature) return;
     const isFirstCheck = lastScheduleSignature === null;
     lastScheduleSignature = sig;
-    if (isFirstCheck || !isSubscriptionsPage()) return;
+    if (isFirstCheck || !isActivePage()) return;
     session.pendingDurationRetries.clear();
-    if (session.inspectedSet.size < state.settings.maxVideos) {
+    if (session.inspectedSet.size < currentLimit()) {
       session.stoppedAtLimit = false;
     }
     scheduleScan(60);
