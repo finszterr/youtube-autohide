@@ -99,6 +99,7 @@
       nativeDoneSet: new Set(),
       pendingDurationRetries: new Map(), // videoId -> retryCount
       stoppedAtLimit: false,
+      userScrolled: false, // the user scrolled on this page visit (not our auto-scroll)
       lastError: ''
     };
   }
@@ -407,13 +408,47 @@
     }, 900);
   }
 
+  /**
+   * "Rescan when scrolling": once the user scrolls on Subscriptions, videos past the limit are
+   * checked too, as far as they have scrolled (the viewport plus a little look-ahead).
+   */
+  function rescanOnScrollActive() {
+    return Boolean(
+      isSubscriptionsPage() && state.settings.rescanOnScroll !== false && session.userScrolled
+    );
+  }
+
+  function isCardNearViewport(card) {
+    const rect = card.getBoundingClientRect();
+    if (rect.width === 0 && rect.height === 0) return false;
+    return rect.top < window.innerHeight * 1.5;
+  }
+
+  let rescanOnScrollTimer = null;
+  function maybeRescanOnScroll() {
+    if (!session.stoppedAtLimit || !rescanOnScrollActive() || rescanOnScrollTimer) return;
+    rescanOnScrollTimer = setTimeout(() => {
+      rescanOnScrollTimer = null;
+      scheduleScan(50);
+    }, 250);
+  }
+
   // Scrolling by the user (not our own scrollBy) cancels the return trip.
   const markUserScroll = () => {
     if (autoScrollOrigin !== null) userScrolledDuringAuto = true;
+    session.userScrolled = true;
+    maybeRescanOnScroll();
   };
+  // Also catches dragging the scrollbar, which sends no wheel or key events.
+  window.addEventListener('scroll', () => {
+    if (session.userScrolled) maybeRescanOnScroll();
+  }, { passive: true });
   window.addEventListener('wheel', markUserScroll, { passive: true });
   window.addEventListener('touchmove', markUserScroll, { passive: true });
   window.addEventListener('keydown', (e) => {
+    const t = e.target;
+    // Arrows and Space typed into the search box (or any text field) do not scroll the page.
+    if (t && (t.isContentEditable || /^(INPUT|TEXTAREA|SELECT)$/.test(t.tagName || ''))) return;
     if (['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' '].includes(e.key)) markUserScroll();
   });
 
@@ -447,6 +482,7 @@
       const cards = YT.findVideoCards(document, pageType);
       session.totalCardsFound = cards.length;
       const maxVideos = currentLimit();
+      const extendOnScroll = rescanOnScrollActive();
       const needDurationWait = hasAnyActiveLengthFilter();
       const newlyHiddenRecords = [];
       const temporaryHits = [];
@@ -464,7 +500,8 @@
 
         if (!alreadyInspected && session.inspectedSet.size >= maxVideos) {
           session.stoppedAtLimit = true;
-          break;
+          // Cards come in page order, so the first one below the scrolled area ends the scan.
+          if (!extendOnScroll || !isCardNearViewport(card)) break;
         }
 
         if (resolveShortChannel(video)) continue;

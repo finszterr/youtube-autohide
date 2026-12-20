@@ -38,6 +38,8 @@
     rehideStored: true,
     showBanner: true,
     autoScrollToLimit: false,
+    // Past the limit, keep checking the videos the user scrolls to on Subscriptions.
+    rescanOnScroll: true,
     hideMode: 'native', // 'native' (click ⋮ -> Hide) | 'dom' (CSS hide only)
     collapseNativePlaceholder: false,
     customHideLabels: '',

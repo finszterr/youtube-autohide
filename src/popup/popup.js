@@ -103,6 +103,7 @@
     settingsCollapseNative: document.getElementById('settingsCollapseNative'),
     settingsCustomHideLabels: document.getElementById('settingsCustomHideLabels'),
     settingsAutoScroll: document.getElementById('settingsAutoScroll'),
+    settingsRescanOnScroll: document.getElementById('settingsRescanOnScroll'),
     settingsRehideStored: document.getElementById('settingsRehideStored'),
     settingsShowBanner: document.getElementById('settingsShowBanner'),
     settingsMenuCopyTitle: document.getElementById('settingsMenuCopyTitle'),
@@ -327,6 +328,7 @@
     els.settingsCollapseNative.checked = Boolean(s.collapseNativePlaceholder);
     els.settingsCustomHideLabels.value = s.customHideLabels || '';
     els.settingsAutoScroll.checked = Boolean(s.autoScrollToLimit);
+    els.settingsRescanOnScroll.checked = s.rescanOnScroll !== false;
     els.settingsRehideStored.checked = Boolean(s.rehideStored);
     els.settingsShowBanner.checked = Boolean(s.showBanner);
     els.settingsMenuCopyTitle.checked = s.menuShowCopyTitle !== false;
@@ -1228,6 +1230,9 @@
   });
   els.settingsAutoScroll.addEventListener('change', async () => {
     appState.settings = await YT.saveSettings({ autoScrollToLimit: els.settingsAutoScroll.checked });
+  });
+  els.settingsRescanOnScroll.addEventListener('change', async () => {
+    appState.settings = await YT.saveSettings({ rescanOnScroll: els.settingsRescanOnScroll.checked });
   });
   els.settingsRehideStored.addEventListener('change', async () => {
     appState.settings = await YT.saveSettings({ rehideStored: els.settingsRehideStored.checked });
