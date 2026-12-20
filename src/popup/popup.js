@@ -13,6 +13,7 @@
 
   let editingRuleId = null;
   let editorTitleConditions = [];
+  let editorScheduleDays = new Set();
   let clearHiddenArmed = false;
   let clearHiddenTimer = null;
   let latestActiveTabStatus = null;
@@ -59,6 +60,22 @@
     statusWatchedSelect: document.getElementById('statusWatchedSelect'),
     statusMembersSelect: document.getElementById('statusMembersSelect'),
     statusUpcomingSelect: document.getElementById('statusUpcomingSelect'),
+    watchedPercentWrap: document.getElementById('watchedPercentWrap'),
+    watchedPercentInput: document.getElementById('watchedPercentInput'),
+    watchedPercentHint: document.getElementById('watchedPercentHint'),
+    ageModeSelect: document.getElementById('ageModeSelect'),
+    ageAmountWrap: document.getElementById('ageAmountWrap'),
+    ageAmountInput: document.getElementById('ageAmountInput'),
+    ageUnitWrap: document.getElementById('ageUnitWrap'),
+    ageUnitSelect: document.getElementById('ageUnitSelect'),
+    viewsModeSelect: document.getElementById('viewsModeSelect'),
+    viewsValueWrap: document.getElementById('viewsValueWrap'),
+    viewsValueInput: document.getElementById('viewsValueInput'),
+    scheduleEnabledInput: document.getElementById('scheduleEnabledInput'),
+    scheduleFields: document.getElementById('scheduleFields'),
+    scheduleDayButtons: Array.from(document.querySelectorAll('#scheduleDays .day-btn')),
+    scheduleStartInput: document.getElementById('scheduleStartInput'),
+    scheduleEndInput: document.getElementById('scheduleEndInput'),
     ruleFormError: document.getElementById('ruleFormError'),
     rulePreviewBox: document.getElementById('rulePreviewBox'),
     rulePreviewSummary: document.getElementById('rulePreviewSummary'),
@@ -221,7 +238,10 @@
           : s.reason
           ? `kept (${s.reason})`
           : 'kept';
-      meta.textContent = `${chan} · ${dur} · ${verdict}`;
+      const ageText =
+        s.uploadedText || (s.isShort || s.isUpcoming || s.isLive ? '' : 'no upload time found');
+      const extra = [s.viewCountText, ageText].filter(Boolean).join(' · ');
+      meta.textContent = `${chan} · ${dur}${extra ? ` · ${extra}` : ''} · ${verdict}`;
 
       row.append(top, meta);
       if (s.videoId && (appState.whitelist || []).includes(s.videoId)) {
@@ -306,10 +326,12 @@
       els.lengthMaxInput.value =
         len.maxSeconds !== null && len.maxSeconds !== undefined ? YT.formatDuration(len.maxSeconds) : '';
       els.includeShortsInput.checked = Boolean(len.includeShorts);
-      const st = existingRule.status || {};
+      const st = YT.normalizeStatus(existingRule.status);
       els.statusWatchedSelect.value = st.watched || 'any';
+      els.watchedPercentInput.value = String(st.watchedPercent);
       els.statusMembersSelect.value = st.membersOnly || 'any';
       els.statusUpcomingSelect.value = st.upcoming || 'any';
+      fillExtraEditorFields(existingRule);
     } else {
       editingRuleId = null;
       els.editorTitle.textContent = preset === 'keep' ? 'New Always-Keep Rule' : 'New Filter Rule';
@@ -326,11 +348,14 @@
       els.lengthMaxInput.value = '';
       els.includeShortsInput.checked = false;
       els.statusWatchedSelect.value = 'any';
+      els.watchedPercentInput.value = '90';
       els.statusMembersSelect.value = 'any';
       els.statusUpcomingSelect.value = 'any';
+      fillExtraEditorFields(YT.createDefaultRule());
     }
 
     renderTitleConditionRows();
+    updateExtraEditorVisibility();
     updateLengthEditorVisibility();
     updateChannelInputVisibility();
     els.ruleForm.classList.remove('hidden');
@@ -343,6 +368,108 @@
         if (firstInput) firstInput.focus();
       } else if (preset === 'length') els.lengthMaxInput.focus();
     }
+  }
+
+  function fillExtraEditorFields(rule) {
+    const age = rule.age || {};
+    els.ageModeSelect.value = age.mode || 'any';
+    els.ageAmountInput.value = age.amount !== null && age.amount !== undefined ? String(age.amount) : '';
+    els.ageUnitSelect.value = age.unit || 'days';
+
+    const views = rule.views || {};
+    els.viewsModeSelect.value = views.mode || 'any';
+    els.viewsValueInput.value =
+      views.value !== null && views.value !== undefined ? YT.formatCompactNumber(Number(views.value)) : '';
+
+    const sched = rule.schedule || {};
+    els.scheduleEnabledInput.checked = Boolean(sched.enabled);
+    els.scheduleStartInput.value = sched.start || '09:00';
+    els.scheduleEndInput.value = sched.end || '17:00';
+    editorScheduleDays = new Set((sched.days || []).map(Number));
+    renderScheduleDays();
+  }
+
+  function renderScheduleDays() {
+    for (const btn of els.scheduleDayButtons) {
+      btn.classList.toggle('active', editorScheduleDays.has(Number(btn.dataset.day)));
+    }
+  }
+
+  function updateExtraEditorVisibility() {
+    const watched = els.statusWatchedSelect.value;
+    const needsPct = watched === 'watched_gte' || watched === 'watched_lt';
+    els.watchedPercentWrap.classList.toggle('hidden', !needsPct);
+    els.watchedPercentHint.textContent =
+      watched === 'watched_lt' ? 'Unwatched videos count as 0%.' : 'Read from the red progress bar.';
+
+    const ageOn = els.ageModeSelect.value !== 'any';
+    els.ageAmountWrap.classList.toggle('hidden', !ageOn);
+    els.ageUnitWrap.classList.toggle('hidden', !ageOn);
+    els.viewsValueWrap.classList.toggle('hidden', els.viewsModeSelect.value === 'any');
+    els.scheduleFields.classList.toggle('hidden', !els.scheduleEnabledInput.checked);
+  }
+
+  /** Parses "1000", "1,000", "10K", "1.5M", "2B" into a number; null if it is not one. */
+  function parseCountInput(raw) {
+    const text = String(raw || '').trim().replace(/[\s_]/g, '');
+    const m = text.match(/^(\d+(?:[.,]\d+)?)([kmb])?$/i) || text.match(/^(\d{1,3}(?:,\d{3})+)$/);
+    if (!m) return null;
+    const suffix = (m[2] || '').toLowerCase();
+    const mult = suffix === 'k' ? 1e3 : suffix === 'm' ? 1e6 : suffix === 'b' ? 1e9 : 1;
+    const num = mult === 1 ? parseFloat(m[1].replace(/,/g, '')) : parseFloat(m[1].replace(',', '.'));
+    return Number.isFinite(num) ? Math.round(num * mult) : null;
+  }
+
+  /** The age, views, watched-threshold and schedule parts of the rule being edited. */
+  function readExtraEditorFields() {
+    const ageMode = els.ageModeSelect.value;
+    const ageAmount = parseInt(els.ageAmountInput.value, 10);
+    const viewsMode = els.viewsModeSelect.value;
+    const pct = parseFloat(els.watchedPercentInput.value);
+    return {
+      status: {
+        watched: els.statusWatchedSelect.value,
+        watchedPercent: Number.isFinite(pct) ? pct : 90,
+        membersOnly: els.statusMembersSelect.value,
+        upcoming: els.statusUpcomingSelect.value
+      },
+      age: {
+        mode: ageMode,
+        amount: ageMode !== 'any' && Number.isFinite(ageAmount) ? ageAmount : null,
+        unit: els.ageUnitSelect.value
+      },
+      views: {
+        mode: viewsMode,
+        value: viewsMode !== 'any' ? parseCountInput(els.viewsValueInput.value) : null
+      },
+      schedule: {
+        enabled: els.scheduleEnabledInput.checked,
+        days: Array.from(editorScheduleDays).sort(),
+        start: els.scheduleStartInput.value || '09:00',
+        end: els.scheduleEndInput.value || '17:00'
+      }
+    };
+  }
+
+  /** Returns an error message for the extra fields, or '' when they are valid. */
+  function validateExtraEditorFields(extra) {
+    const w = extra.status.watched;
+    if ((w === 'watched_gte' || w === 'watched_lt') && !(extra.status.watchedPercent >= 1 && extra.status.watchedPercent <= 100)) {
+      return 'Enter a watched threshold between 1 and 100%.';
+    }
+    if (extra.age.mode !== 'any' && !(extra.age.amount >= 1)) {
+      return 'Enter how long ago the video was uploaded (a whole number, 1 or more).';
+    }
+    if (extra.views.mode !== 'any' && extra.views.value === null) {
+      return 'Enter a view count such as 1000, 10K or 1.5M.';
+    }
+    if (extra.schedule.enabled && !/^\d{2}:\d{2}$/.test(extra.schedule.start + '') ) {
+      return 'Enter a valid start time.';
+    }
+    if (extra.schedule.enabled && !/^\d{2}:\d{2}$/.test(extra.schedule.end + '')) {
+      return 'Enter a valid end time.';
+    }
+    return '';
   }
 
   function closeRuleEditor() {
@@ -479,11 +606,7 @@
         maxSeconds,
         includeShorts: Boolean(els.includeShortsInput.checked)
       },
-      status: {
-        watched: els.statusWatchedSelect.value,
-        membersOnly: els.statusMembersSelect.value,
-        upcoming: els.statusUpcomingSelect.value
-      }
+      ...readExtraEditorFields()
     });
   }
 
@@ -520,7 +643,7 @@
       const row = document.createElement('div');
       row.className = 'rule-preview-item';
       const chan = m.channelName || m.channelHandle || '';
-      const dur = m.durationText ? ` · ${m.durationText}` : '';
+      const dur = [m.durationText, m.viewCountText, m.uploadedText].filter(Boolean).map((t) => ` · ${t}`).join('');
       row.textContent = `• ${m.title}${chan ? ` (${chan}${dur})` : ''}`;
       els.rulePreviewList.appendChild(row);
     }
@@ -589,6 +712,13 @@
       }
     }
 
+    const extra = readExtraEditorFields();
+    const extraError = validateExtraEditorFields(extra);
+    if (extraError) {
+      showFormError(extraError);
+      return;
+    }
+
     const existing = editingRuleId ? appState.filters.find((r) => r.id === editingRuleId) : null;
     const rule = YT.createDefaultRule({
       id: existing ? existing.id : undefined,
@@ -607,15 +737,11 @@
         maxSeconds,
         includeShorts: Boolean(els.includeShortsInput.checked)
       },
-      status: {
-        watched: els.statusWatchedSelect.value,
-        membersOnly: els.statusMembersSelect.value,
-        upcoming: els.statusUpcomingSelect.value
-      }
+      ...extra
     });
 
     if (!YT.isRuleConfigured(rule)) {
-      showFormError('Add at least one filter criterion (channel, title, length, or status).');
+      showFormError('Add at least one filter criterion (channel, title, length, status, upload age, or views).');
       return;
     }
 
@@ -689,6 +815,14 @@
           : 'Paused';
 
       info.append(title, sub);
+
+      if (YT.hasActiveSchedule(rule.schedule)) {
+        const activeNow = YT.isScheduleActive(rule.schedule);
+        const schedLine = document.createElement('div');
+        schedLine.className = `rule-schedule${activeNow ? '' : ' is-off'}`;
+        schedLine.textContent = `🕒 ${YT.summarizeSchedule(rule.schedule)} · ${activeNow ? 'on now' : 'off now'}`;
+        info.appendChild(schedLine);
+      }
 
       if (!isKeep) {
         const stats = (appState.ruleStats || {})[rule.id];
@@ -1021,6 +1155,18 @@
   els.closeScanDrawerBtn.addEventListener('click', () => els.scanDrawer.classList.add('hidden'));
   els.channelModeSelect.addEventListener('change', updateChannelInputVisibility);
   els.lengthModeSelect.addEventListener('change', updateLengthEditorVisibility);
+  for (const el of [els.statusWatchedSelect, els.ageModeSelect, els.viewsModeSelect, els.scheduleEnabledInput]) {
+    el.addEventListener('change', updateExtraEditorVisibility);
+  }
+  for (const btn of els.scheduleDayButtons) {
+    btn.addEventListener('click', () => {
+      const day = Number(btn.dataset.day);
+      if (editorScheduleDays.has(day)) editorScheduleDays.delete(day);
+      else editorScheduleDays.add(day);
+      renderScheduleDays();
+      updateLiveRulePreview();
+    });
+  }
   els.addTitleCondBtn.addEventListener('click', () => {
     editorTitleConditions.push({ mode: 'contains', value: '', caseSensitive: false });
     renderTitleConditionRows();

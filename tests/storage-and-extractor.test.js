@@ -550,3 +550,88 @@ test('unwhitelistVideo removes a restored video so rules apply again', async () 
   assert.deepEqual(await storage.getWhitelist(area), ['def']);
   assert.deepEqual(await storage.unwhitelistVideo('missing', area), ['def']);
 });
+
+test('extractor reads view count and upload age from the metadata line', () => {
+  const lockup = makeEl('ytd-rich-item-renderer', {}, '', [
+    makeEl('yt-lockup-view-model', {}, '', [
+      makeEl('a', { class: 'yt-lockup-metadata-view-model__title', href: '/watch?v=meta789' }, 'Meta Video'),
+      makeEl('yt-content-metadata-view-model', {}, '', [
+        makeEl('div', { class: 'yt-content-metadata-view-model__metadata-row' }, '', [
+          makeEl('a', { href: '/@FivePerc' }, '5 perc fizika')
+        ]),
+        makeEl('div', { class: 'yt-content-metadata-view-model__metadata-row' }, '', [
+          makeEl('span', {}, '1,2 E megtekintés'),
+          makeEl('span', {}, '•'),
+          makeEl('span', {}, '3 napja')
+        ])
+      ])
+    ])
+  ]);
+  const v = extractor.extractVideoFromCard(lockup);
+  assert.equal(v.viewCount, 1200);
+  assert.equal(v.viewCountText, '1,2 E megtekintés');
+  assert.equal(v.uploadAgeSeconds, 3 * 86400);
+  assert.equal(v.uploadedText, '3 napja');
+
+  const classic = makeEl('ytd-rich-item-renderer', {}, '', [
+    makeEl('a', { id: 'video-title-link', href: '/watch?v=classic999' }, 'Classic'),
+    makeEl('div', { id: 'metadata-line' }, '', [
+      makeEl('span', { class: 'inline-metadata-item' }, '987 views'),
+      makeEl('span', { class: 'inline-metadata-item' }, 'Streamed 2 hours ago')
+    ])
+  ]);
+  const c = extractor.extractVideoFromCard(classic);
+  assert.equal(c.viewCount, 987);
+  assert.equal(c.uploadAgeSeconds, 7200);
+});
+
+test('extractor reads the view count of a Shorts lockup', () => {
+  const short = makeEl('ytd-rich-item-renderer', {}, '', [
+    makeEl('ytm-shorts-lockup-view-model', {}, '', [
+      makeEl('a', { class: 'shortsLockupViewModelHostEndpoint', href: '/shorts/short123' }, '', []),
+      makeEl('h3', { class: 'shortsLockupViewModelHostMetadataTitle' }, '', [
+        makeEl('span', {}, 'A short title')
+      ]),
+      makeEl('div', { class: 'shortsLockupViewModelHostMetadataSubhead' }, '', [
+        makeEl('span', {}, '45 E megtekintés')
+      ])
+    ])
+  ]);
+  const v = extractor.extractVideoFromCard(short);
+  assert.equal(v.videoId, 'short123');
+  assert.equal(v.isShort, true);
+  assert.equal(v.channelName, '');
+  assert.equal(v.viewCount, 45000);
+  assert.equal(v.uploadAgeSeconds, null);
+});
+
+test('extractor finds the upload age when views and age share one element or only the aria-label has it', () => {
+  const combined = makeEl('ytd-rich-item-renderer', {}, '', [
+    makeEl('yt-lockup-view-model', {}, '', [
+      makeEl('a', { class: 'yt-lockup-metadata-view-model__title', href: '/watch?v=comb111' }, 'Combined'),
+      makeEl('div', { class: 'ytContentMetadataViewModelMetadataRow' }, '', [
+        makeEl('div', {}, '12 E megtekintés 2 hete')
+      ])
+    ])
+  ]);
+  const c = extractor.extractVideoFromCard(combined);
+  assert.equal(c.viewCount, 12000);
+  assert.equal(c.uploadAgeSeconds, 14 * 86400);
+  assert.equal(c.uploadedText, '2 hete');
+
+  const ariaOnly = makeEl('ytd-rich-item-renderer', {}, '', [
+    makeEl(
+      'a',
+      {
+        id: 'video-title-link',
+        href: '/watch?v=aria222',
+        'aria-label': 'Aria Video by Some Channel 1,234 views 5 days ago 10 minutes, 3 seconds'
+      },
+      'Aria Video'
+    )
+  ]);
+  const a = extractor.extractVideoFromCard(ariaOnly);
+  assert.equal(a.uploadAgeSeconds, 5 * 86400);
+  assert.equal(a.uploadedText, '5 days ago');
+  assert.equal(a.viewCount, null, 'view counts are not taken from the aria-label');
+});

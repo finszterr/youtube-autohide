@@ -363,6 +363,7 @@ body {
 
 input[type="text"],
 input[type="number"],
+input[type="time"],
 input[type="search"],
 select {
   width: 100%;
@@ -871,4 +872,57 @@ select:focus {
 
 .mt-8 {
   margin-top: 8px;
+}
+
+/* Watched threshold, schedule */
+.inline-input {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.inline-input input {
+  width: 80px;
+  flex: none;
+}
+
+.schedule-label {
+  margin-bottom: 0;
+}
+
+.day-picker {
+  display: grid;
+  grid-template-columns: repeat(7, 1fr);
+  gap: 4px;
+}
+
+.day-btn {
+  background: #111115;
+  border: 1px solid var(--border);
+  color: var(--text-muted);
+  border-radius: 6px;
+  height: 28px;
+  font-size: 11px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+.day-btn.active {
+  border-color: var(--accent);
+  color: #fca5a5;
+  background: rgba(239, 68, 68, 0.14);
+}
+
+input[type="time"] {
+  color-scheme: dark;
+}
+
+.rule-schedule {
+  font-size: 11px;
+  color: var(--text-muted);
+  margin-top: 3px;
+}
+
+.rule-schedule.is-off {
+  color: #fbbf24;
 }

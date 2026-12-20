@@ -8,6 +8,10 @@
   const PREVIEW_CLASS = 'yt-autohide-preview-match';
   const PREVIEW_BADGE_CLASS = 'yt-autohide-preview-badge';
   const PILL_HOST_ID = 'yt-autohide-status-pill';
+  // Auto-scroll stops after this many scrolls in a row that load no new videos (end of feed),
+  // or after the hard cap, whichever comes first.
+  const AUTO_SCROLL_MAX_IDLE = 4;
+  const AUTO_SCROLL_MAX_TOTAL = 80;
 
   let state = {
     settings: { ...YT.DEFAULT_SETTINGS },
@@ -22,6 +26,12 @@
   let durationRetryTimer = null;
   let autoScrollTimer = null;
   let autoScrollAttempts = 0;
+  // Where the page was before auto-scroll started, so it can return there when it is done.
+  let autoScrollOrigin = null;
+  let autoScrollTotal = 0;
+  let autoScrollLastCardCount = 0;
+  let autoScrollDone = false; // finished for this page visit; not restarted by late-loading videos
+  let userScrolledDuringAuto = false;
   let pillDismissed = false;
   let isScanning = false;
   let sessionGeneration = 0;
@@ -33,6 +43,13 @@
   let popupObserver = null;
   let popupCleanupTimer = null;
   let retired = false;
+
+  // Shorts cards carry no channel name; it is looked up once per Short and cached.
+  const channelLookup =
+    YT.createChannelLookup && typeof chrome !== 'undefined' && chrome.storage && chrome.storage.local
+      ? YT.createChannelLookup({ storage: chrome.storage.local })
+      : null;
+  if (channelLookup) channelLookup.load();
 
   /**
    * Returns false (and shuts this script down) once the extension was reloaded/updated while
@@ -102,6 +119,33 @@
       hiddenIds: new Set((loaded.hiddenVideos || []).map((v) => v.videoId).filter(Boolean)),
       whitelistedIds: new Set(loaded.whitelist || [])
     };
+  }
+
+  function hasAnyActiveChannelFilter() {
+    return state.filters.some((r) => r && r.enabled && YT.hasActiveChannelRule(r.channel));
+  }
+
+  /**
+   * Fills in a Short's channel from the cache. Returns true when the scan should wait for a
+   * lookup first: with a channel rule active, deciding without the channel could hide a Short
+   * that an "Always keep" channel rule protects, and YouTube's own Hide cannot be undone.
+   */
+  function resolveShortChannel(video) {
+    if (!channelLookup || !video.isShort || video.channelName) return false;
+    const cached = channelLookup.getCached(video.videoId);
+    if (cached) {
+      video.channelName = cached.channelName;
+      video.channelHandle = cached.channelHandle;
+      video.channelUrl = cached.channelUrl;
+      return false;
+    }
+    if (!hasAnyActiveChannelFilter() || channelLookup.hasFailed(video.videoId)) return false;
+    if (!channelLookup.isPending(video.videoId)) {
+      channelLookup.lookup(video.videoId).then(() => {
+        if (isAlive()) scheduleScan(60);
+      });
+    }
+    return true;
   }
 
   function hasAnyActiveLengthFilter() {
@@ -208,10 +252,29 @@
     }, 500);
   }
 
+  /**
+   * Called when auto-scroll stops: scrolls back to where the user was before it started,
+   * unless they scrolled themselves in the meantime.
+   */
+  function finishAutoScroll() {
+    autoScrollDone = true;
+    if (autoScrollOrigin === null) return;
+    const origin = autoScrollOrigin;
+    autoScrollOrigin = null;
+    if (userScrolledDuringAuto || !isSubscriptionsPage()) return;
+    window.scrollTo({ top: origin, behavior: 'smooth' });
+  }
+
   function maybeAutoScroll() {
     if (autoScrollTimer) {
       clearTimeout(autoScrollTimer);
       autoScrollTimer = null;
+    }
+    if (autoScrollDone) return;
+    // New videos arrived since the last scroll: the feed is still growing.
+    if (session.totalCardsFound > autoScrollLastCardCount) {
+      autoScrollLastCardCount = session.totalCardsFound;
+      autoScrollAttempts = 0;
     }
     if (
       !isSubscriptionsPage() ||
@@ -219,19 +282,42 @@
       !state.settings.autoScrollToLimit ||
       session.stoppedAtLimit ||
       session.inspectedSet.size >= state.settings.maxVideos ||
-      autoScrollAttempts >= 8
+      autoScrollAttempts >= AUTO_SCROLL_MAX_IDLE ||
+      autoScrollTotal >= AUTO_SCROLL_MAX_TOTAL
     ) {
+      // Give YouTube a moment to finish hiding, then go back up.
+      if (autoScrollOrigin !== null) {
+        autoScrollDone = true;
+        setTimeout(finishAutoScroll, 600);
+      }
       return;
     }
 
     autoScrollTimer = setTimeout(() => {
       autoScrollTimer = null;
       if (session.inspectedSet.size < state.settings.maxVideos && state.settings.enabled) {
+        if (autoScrollOrigin === null) {
+          autoScrollOrigin = window.scrollY;
+          userScrolledDuringAuto = false;
+        }
         autoScrollAttempts += 1;
+        autoScrollTotal += 1;
         window.scrollBy({ top: Math.max(window.innerHeight * 0.85, 600), behavior: 'smooth' });
+        // Re-check even when the scroll loaded nothing new, so the loop never stalls midway.
+        setTimeout(() => scheduleScan(50), 1500);
       }
     }, 900);
   }
+
+  // Scrolling by the user (not our own scrollBy) cancels the return trip.
+  const markUserScroll = () => {
+    if (autoScrollOrigin !== null) userScrolledDuringAuto = true;
+  };
+  window.addEventListener('wheel', markUserScroll, { passive: true });
+  window.addEventListener('touchmove', markUserScroll, { passive: true });
+  window.addEventListener('keydown', (e) => {
+    if (['PageDown', 'PageUp', 'ArrowDown', 'ArrowUp', 'Home', 'End', ' '].includes(e.key)) markUserScroll();
+  });
 
   async function runScan() {
     if (isScanning || !isAlive() || !isSubscriptionsPage()) return;
@@ -264,6 +350,7 @@
       const maxVideos = state.settings.maxVideos;
       const needDurationWait = hasAnyActiveLengthFilter();
       const newlyHiddenRecords = [];
+      const temporaryHits = [];
       let needsRetry = false;
 
       for (const card of cards) {
@@ -280,6 +367,8 @@
           session.stoppedAtLimit = true;
           break;
         }
+
+        if (resolveShortChannel(video)) continue;
 
         // If length filter is active and duration badge hasn't rendered yet, wait briefly once.
         if (
@@ -325,6 +414,10 @@
           watchedPercent: video.watchedPercent,
           isWatched: video.isWatched,
           isMembersOnly: video.isMembersOnly,
+          viewCount: video.viewCount,
+          viewCountText: video.viewCountText,
+          uploadAgeSeconds: video.uploadAgeSeconds,
+          uploadedText: video.uploadedText,
           action: decision.action,
           keptByRule: Boolean(decision.keptByRule),
           reason: decision.reason || ''
@@ -341,7 +434,20 @@
           continue;
         }
 
-        if (decision.action === 'hide') {
+        // A scheduled rule hides only inside its time window, so it hides in the page only and
+        // stays out of the history; otherwise the video would not come back when the window ends.
+        const isTemporaryHide =
+          decision.action === 'hide' &&
+          !decision.fromHistory &&
+          decision.rule &&
+          YT.hasActiveSchedule &&
+          YT.hasActiveSchedule(decision.rule.schedule);
+
+        if (isTemporaryHide) {
+          applyVisibility(video, true, decision.reason, 'dom');
+          session.hiddenSet.add(key);
+          temporaryHits.push({ ruleId: decision.rule.id, videoId: key, at: Date.now() });
+        } else if (decision.action === 'hide') {
           if (state.settings.hideMode === 'dom') {
             applyVisibility(video, true, decision.reason, 'dom');
             session.hiddenSet.add(key);
@@ -374,6 +480,9 @@
 
       if (newlyHiddenRecords.length > 0) {
         await YT.recordHiddenVideos(newlyHiddenRecords);
+      }
+      if (temporaryHits.length > 0 && YT.recordRuleHits) {
+        await YT.recordRuleHits(temporaryHits);
       }
 
       if (nativeHideQueue.length > 0) {
@@ -740,6 +849,9 @@
     nativeHideQueue = [];
     session = createFreshSession();
     autoScrollAttempts = 0;
+    autoScrollTotal = 0;
+    autoScrollLastCardCount = 0;
+    autoScrollDone = false;
     pillDismissed = false;
     unhideAllDom();
     clearAllPreviewMarkers();
@@ -882,6 +994,18 @@
     const video = YT.extractVideoFromCard(card);
     if (!video) return;
 
+    if (channelLookup && video.isShort && !video.channelName) {
+      const fill = (info) => {
+        if (!info || video.channelName) return;
+        video.channelName = info.channelName;
+        video.channelHandle = info.channelHandle;
+        video.channelUrl = info.channelUrl;
+      };
+      const cached = channelLookup.getCached(video.videoId);
+      if (cached) fill(cached);
+      else channelLookup.lookup(video.videoId).then(fill); // best effort; the menu may open first
+    }
+
     lastUserMenuContext = { video, clickedAt: Date.now() };
     ensurePopupMenuObserver();
     setTimeout(tryInjectUserMenu, 25);
@@ -909,6 +1033,10 @@
     nativeHideQueue = [];
     session = createFreshSession();
     autoScrollAttempts = 0;
+    autoScrollTotal = 0;
+    autoScrollLastCardCount = 0;
+    autoScrollDone = false;
+    autoScrollOrigin = null;
     pillDismissed = false;
     startObserver();
     scheduleScan(250);
@@ -1032,6 +1160,33 @@
   window.addEventListener('popstate', () => {
     if (isAlive()) handleNavigation();
   });
+
+  // Rules with a schedule switch on and off by themselves: re-check every 30 s and rescan when
+  // one of them crosses its start or end time.
+  let lastScheduleSignature = null;
+  function scheduleSignature() {
+    const now = new Date();
+    return (state.filters || [])
+      .filter((r) => r && r.enabled && YT.hasActiveSchedule && YT.hasActiveSchedule(r.schedule))
+      .map((r) => `${r.id}:${YT.isScheduleActive(r.schedule, now) ? 1 : 0}`)
+      .join('|');
+  }
+  const scheduleTimer = setInterval(() => {
+    if (!isAlive()) {
+      clearInterval(scheduleTimer);
+      return;
+    }
+    const sig = scheduleSignature();
+    if (sig === lastScheduleSignature) return;
+    const isFirstCheck = lastScheduleSignature === null;
+    lastScheduleSignature = sig;
+    if (isFirstCheck || !isSubscriptionsPage()) return;
+    session.pendingDurationRetries.clear();
+    if (session.inspectedSet.size < state.settings.maxVideos) {
+      session.stoppedAtLimit = false;
+    }
+    scheduleScan(60);
+  }, 30000);
 
   // Initial boot
   handleNavigation();

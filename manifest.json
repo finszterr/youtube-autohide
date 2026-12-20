@@ -36,6 +36,7 @@
         "src/shared/filter-engine.js",
         "src/shared/storage.js",
         "src/content/extractor.js",
+        "src/content/channel-lookup.js",
         "src/content/menu-injector.js",
         "src/content/content.js"
       ],

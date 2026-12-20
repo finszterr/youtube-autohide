@@ -1,10 +1,9 @@
 (function (root) {
   'use strict';
 
-  const parser =
-    typeof module !== 'undefined' && module.exports
-      ? require('./parser.js')
-      : root.YTAutoHide;
+  const isNode = typeof module !== 'undefined' && module.exports;
+  const parser = isNode ? require('./parser.js') : root.YTAutoHide;
+  const constants = isNode ? require('./constants.js') : root.YTAutoHide;
 
   function getChannelCandidates(video) {
     const candidates = new Set();
@@ -59,20 +58,75 @@
   function hasActiveStatusRule(statusRule) {
     if (!statusRule) return false;
     return Boolean(
-      (statusRule.watched && statusRule.watched !== 'any') ||
+      (statusRule.watched && statusRule.watched !== 'any' && statusRule.watched !== '') ||
         (statusRule.membersOnly && statusRule.membersOnly !== 'any') ||
         (statusRule.upcoming && statusRule.upcoming !== 'any')
     );
   }
 
+  function isPositiveNumber(n) {
+    return n !== null && n !== undefined && n !== '' && Number.isFinite(Number(n)) && Number(n) >= 0;
+  }
+
+  function hasActiveAgeRule(ageRule) {
+    return Boolean(
+      ageRule &&
+        (ageRule.mode === 'newer' || ageRule.mode === 'older') &&
+        isPositiveNumber(ageRule.amount) &&
+        constants.AGE_UNIT_SECONDS[ageRule.unit]
+    );
+  }
+
+  function hasActiveViewsRule(viewsRule) {
+    return Boolean(
+      viewsRule && (viewsRule.mode === 'lt' || viewsRule.mode === 'gt') && isPositiveNumber(viewsRule.value)
+    );
+  }
+
+  function hasActiveSchedule(schedule) {
+    return Boolean(schedule && schedule.enabled && parseClock(schedule.start) !== null && parseClock(schedule.end) !== null);
+  }
+
+  /** Conditions only: a schedule on its own does not make a rule match anything. */
   function isRuleConfigured(rule) {
     if (!rule) return false;
     return (
       hasActiveChannelRule(rule.channel) ||
       hasActiveTitleConditions(rule.titleConditions) ||
       hasActiveLengthRule(rule.length) ||
-      hasActiveStatusRule(rule.status)
+      hasActiveStatusRule(rule.status) ||
+      hasActiveAgeRule(rule.age) ||
+      hasActiveViewsRule(rule.views)
     );
+  }
+
+  function parseClock(text) {
+    const m = typeof text === 'string' && text.match(/^(\d{1,2}):(\d{2})$/);
+    if (!m) return null;
+    const h = parseInt(m[1], 10);
+    const min = parseInt(m[2], 10);
+    if (h > 23 || min > 59) return null;
+    return h * 60 + min;
+  }
+
+  /**
+   * Whether a rule's schedule allows it to run at `now`. A window whose end is earlier than its
+   * start runs past midnight (e.g. 22:00–02:00); the part after midnight belongs to the day the
+   * window started. No days selected means every day.
+   */
+  function isScheduleActive(schedule, now = new Date()) {
+    if (!hasActiveSchedule(schedule)) return true;
+    const start = parseClock(schedule.start);
+    const end = parseClock(schedule.end);
+    const days = Array.isArray(schedule.days) && schedule.days.length > 0 ? schedule.days.map(Number) : null;
+    const dayOk = (d) => !days || days.includes(d);
+    const today = now.getDay();
+    const yesterday = (today + 6) % 7;
+    const minutes = now.getHours() * 60 + now.getMinutes();
+
+    if (start === end) return dayOk(today); // whole day
+    if (start < end) return dayOk(today) && minutes >= start && minutes < end;
+    return (dayOk(today) && minutes >= start) || (dayOk(yesterday) && minutes < end);
   }
 
   function evaluateChannelRule(video, channelRule) {
@@ -167,8 +221,14 @@
         ? Number(video.watchedPercent)
         : null;
 
+    const threshold = Number.isFinite(Number(statusRule.watchedPercent)) ? Number(statusRule.watchedPercent) : 90;
     if (statusRule.watched === 'watched_90') {
       if (pct === null || pct < 90) return false;
+    } else if (statusRule.watched === 'watched_gte') {
+      if (pct === null || pct < threshold) return false;
+    } else if (statusRule.watched === 'watched_lt') {
+      // No progress bar means not started, which is below any threshold.
+      if ((pct === null ? 0 : pct) >= threshold) return false;
     } else if (statusRule.watched === 'watched_any') {
       if (pct === null || pct <= 0) return false;
     } else if (statusRule.watched === 'unwatched') {
@@ -182,6 +242,37 @@
     if (statusRule.upcoming === 'exclude' && video.isUpcoming) return false;
 
     return true;
+  }
+
+  function evaluateAgeRule(video, ageRule) {
+    if (!hasActiveAgeRule(ageRule)) return true;
+    const age = video.uploadAgeSeconds;
+    if (age === null || age === undefined || !Number.isFinite(age)) return false;
+    const limit = Number(ageRule.amount) * constants.AGE_UNIT_SECONDS[ageRule.unit];
+    return ageRule.mode === 'newer' ? age < limit : age > limit;
+  }
+
+  function evaluateViewsRule(video, viewsRule) {
+    if (!hasActiveViewsRule(viewsRule)) return true;
+    const views = video.viewCount;
+    if (views === null || views === undefined || !Number.isFinite(views)) return false;
+    return viewsRule.mode === 'lt' ? views < Number(viewsRule.value) : views > Number(viewsRule.value);
+  }
+
+  const DAY_NAMES = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
+
+  function summarizeSchedule(schedule) {
+    if (!hasActiveSchedule(schedule)) return '';
+    const days = Array.isArray(schedule.days) ? schedule.days.map(Number).sort() : [];
+    let dayText = 'Every day';
+    if (days.length > 0 && days.length < 7) {
+      const key = days.join(',');
+      if (key === '1,2,3,4,5') dayText = 'Mon–Fri';
+      else if (key === '0,6') dayText = 'Weekends';
+      else dayText = [...days.filter((d) => d !== 0), ...days.filter((d) => d === 0)].map((d) => DAY_NAMES[d]).join(', ');
+    }
+    const timeText = schedule.start === schedule.end ? 'all day' : `${schedule.start}–${schedule.end}`;
+    return `${dayText} ${timeText}`;
   }
 
   function summarizeRule(rule) {
@@ -236,6 +327,8 @@
     if (hasActiveStatusRule(rule.status)) {
       const st = rule.status;
       if (st.watched === 'watched_90') parts.push('Watched (≥ 90%)');
+      else if (st.watched === 'watched_gte') parts.push(`Watched ≥ ${st.watchedPercent}%`);
+      else if (st.watched === 'watched_lt') parts.push(`Watched < ${st.watchedPercent}%`);
       else if (st.watched === 'watched_any') parts.push('Started watching');
       else if (st.watched === 'unwatched') parts.push('Unwatched');
 
@@ -246,11 +339,24 @@
       else if (st.upcoming === 'exclude') parts.push('Not upcoming');
     }
 
+    if (hasActiveAgeRule(rule.age)) {
+      const a = rule.age;
+      const unit = Number(a.amount) === 1 ? a.unit.replace(/s$/, '') : a.unit;
+      parts.push(`${a.mode === 'newer' ? 'Uploaded within' : 'Older than'} ${a.amount} ${unit}`);
+    }
+
+    if (hasActiveViewsRule(rule.views)) {
+      parts.push(`Views ${rule.views.mode === 'lt' ? '<' : '>'} ${parser.formatCompactNumber(Number(rule.views.value))}`);
+    }
+
     return parts.join(' AND ') || 'Empty rule';
   }
 
-  function evaluateRule(video, rule) {
+  function evaluateRule(video, rule, options = {}) {
     if (!rule || !rule.enabled || !isRuleConfigured(rule)) {
+      return { matched: false, reason: '' };
+    }
+    if (!options.ignoreSchedule && !isScheduleActive(rule.schedule, options.now || new Date())) {
       return { matched: false, reason: '' };
     }
     const channelOk = evaluateChannelRule(video, rule.channel);
@@ -265,6 +371,9 @@
     const statusOk = evaluateStatusRule(video, rule.status);
     if (!statusOk) return { matched: false, reason: '' };
 
+    if (!evaluateAgeRule(video, rule.age)) return { matched: false, reason: '' };
+    if (!evaluateViewsRule(video, rule.views)) return { matched: false, reason: '' };
+
     const summary = summarizeRule(rule);
     const label = rule.name && rule.name.trim() ? `${rule.name.trim()} (${summary})` : summary;
     return { matched: true, reason: label };
@@ -274,6 +383,7 @@
     const whitelistedIds = options.whitelistedIds || new Set();
     const hiddenIds = options.hiddenIds || new Set();
     const rehideStored = options.rehideStored !== undefined ? Boolean(options.rehideStored) : true;
+    const ruleOptions = { now: options.now };
 
     if (video.videoId && whitelistedIds.has(video.videoId)) {
       return { action: 'keep', whitelisted: true, reason: 'Restored by user' };
@@ -282,7 +392,7 @@
     // Evaluate explicit "Always Keep" (exception) rules before stored history and hide rules.
     for (const rule of rules) {
       if (!rule || rule.action !== 'keep') continue;
-      const res = evaluateRule(video, rule);
+      const res = evaluateRule(video, rule, ruleOptions);
       if (res.matched) {
         return {
           action: 'keep',
@@ -304,7 +414,7 @@
 
     for (const rule of rules) {
       if (rule && rule.action === 'keep') continue;
-      const res = evaluateRule(video, rule);
+      const res = evaluateRule(video, rule, ruleOptions);
       if (res.matched) {
         return {
           action: 'hide',
@@ -326,7 +436,7 @@
     const matches = [];
     for (const video of videos) {
       if (!video) continue;
-      const res = evaluateRule(video, testableRule);
+      const res = evaluateRule(video, testableRule, { ignoreSchedule: true });
       if (res.matched) {
         matches.push(video);
       }
@@ -339,11 +449,18 @@
     hasActiveTitleConditions,
     hasActiveLengthRule,
     hasActiveStatusRule,
+    hasActiveAgeRule,
+    hasActiveViewsRule,
+    hasActiveSchedule,
+    isScheduleActive,
+    summarizeSchedule,
     isRuleConfigured,
     evaluateChannelRule,
     evaluateTitleRule,
     evaluateLengthRule,
     evaluateStatusRule,
+    evaluateAgeRule,
+    evaluateViewsRule,
     evaluateRule,
     evaluateVideo,
     previewRuleMatches,

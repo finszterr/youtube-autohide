@@ -165,7 +165,8 @@
                 <label for="statusWatchedSelect">Watched</label>
                 <select id="statusWatchedSelect">
                   <option value="any">Any</option>
-                  <option value="watched_90">Watched (≥ 90%)</option>
+                  <option value="watched_gte">Watched at least…</option>
+                  <option value="watched_lt">Watched less than…</option>
                   <option value="watched_any">Started (&gt; 0%)</option>
                   <option value="unwatched">Unwatched</option>
                 </select>
@@ -185,6 +186,92 @@
                   <option value="only">Upcoming only</option>
                   <option value="exclude">Not upcoming</option>
                 </select>
+              </div>
+            </div>
+            <div class="field mt-6 hidden" id="watchedPercentWrap">
+              <label for="watchedPercentInput">Watched threshold (%)</label>
+              <div class="inline-input">
+                <input type="number" id="watchedPercentInput" min="1" max="100" step="1" value="90" />
+                <span class="hint" id="watchedPercentHint"></span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Upload Age & Views Section -->
+          <div class="editor-section" id="ageViewsSection">
+            <div class="section-label">Upload Age &amp; Views</div>
+            <div class="row-3">
+              <div class="field">
+                <label for="ageModeSelect">Uploaded</label>
+                <select id="ageModeSelect">
+                  <option value="any">Any time</option>
+                  <option value="newer">Within the last…</option>
+                  <option value="older">More than … ago</option>
+                </select>
+              </div>
+              <div class="field" id="ageAmountWrap">
+                <label for="ageAmountInput">Amount</label>
+                <input type="number" id="ageAmountInput" min="1" step="1" placeholder="e.g. 7" />
+              </div>
+              <div class="field" id="ageUnitWrap">
+                <label for="ageUnitSelect">Unit</label>
+                <select id="ageUnitSelect">
+                  <option value="hours">hours</option>
+                  <option value="days" selected>days</option>
+                  <option value="weeks">weeks</option>
+                  <option value="months">months</option>
+                </select>
+              </div>
+            </div>
+            <div class="row-2 mt-6">
+              <div class="field">
+                <label for="viewsModeSelect">Views</label>
+                <select id="viewsModeSelect">
+                  <option value="any">Any</option>
+                  <option value="lt">Fewer than…</option>
+                  <option value="gt">More than…</option>
+                </select>
+              </div>
+              <div class="field" id="viewsValueWrap">
+                <label for="viewsValueInput">View count</label>
+                <input type="text" id="viewsValueInput" placeholder="e.g. 1000, 10K, 1.5M" />
+              </div>
+            </div>
+            <div class="hint mt-6">
+              Read from the "1.2K views • 3 days ago" line under each video. "1 week ago" counts as exactly 7 days.
+            </div>
+          </div>
+
+          <!-- Schedule Section -->
+          <div class="editor-section" id="scheduleSection">
+            <label class="checkbox-row">
+              <input type="checkbox" id="scheduleEnabledInput" />
+              <span class="section-label schedule-label">Only apply at certain times</span>
+            </label>
+            <div class="hidden" id="scheduleFields">
+              <div class="day-picker mt-6" id="scheduleDays">
+                <button type="button" class="day-btn" data-day="1">Mon</button>
+                <button type="button" class="day-btn" data-day="2">Tue</button>
+                <button type="button" class="day-btn" data-day="3">Wed</button>
+                <button type="button" class="day-btn" data-day="4">Thu</button>
+                <button type="button" class="day-btn" data-day="5">Fri</button>
+                <button type="button" class="day-btn" data-day="6">Sat</button>
+                <button type="button" class="day-btn" data-day="0">Sun</button>
+              </div>
+              <div class="row-2 mt-6">
+                <div class="field">
+                  <label for="scheduleStartInput">From</label>
+                  <input type="time" id="scheduleStartInput" value="09:00" />
+                </div>
+                <div class="field">
+                  <label for="scheduleEndInput">Until</label>
+                  <input type="time" id="scheduleEndInput" value="17:00" />
+                </div>
+              </div>
+              <div class="hint mt-6">
+                No day selected means every day. An end time earlier than the start runs past midnight.
+                Outside these times the rule is off and the videos it hid come back. Scheduled rules hide
+                videos in the page only and do not add them to the Hidden list.
               </div>
             </div>
           </div>
@@ -274,7 +361,7 @@
 
           <label class="checkbox-row">
             <input type="checkbox" id="settingsAutoScroll" />
-            <span>Auto-scroll if fewer than limit videos are loaded</span>
+            <span>Auto-scroll if fewer than limit videos are loaded, then scroll back to where you were</span>
           </label>
 
           <label class="checkbox-row">

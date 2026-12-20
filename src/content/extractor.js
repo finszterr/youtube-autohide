@@ -330,6 +330,84 @@
     return null;
   }
 
+  /**
+   * Reads the "1.2K views • 3 days ago" metadata line. Each piece is parsed on its own first;
+   * the whole line is only used as a fallback, so a channel name with digits is less likely to
+   * be mistaken for a view count.
+   */
+  function extractViewsAndAge(cardEl) {
+    const pieces = queryAll(cardEl, [
+      'yt-content-metadata-view-model span',
+      '.yt-content-metadata-view-model__metadata-text',
+      '.ytContentMetadataViewModelMetadataText',
+      '#metadata-line span',
+      'span.inline-metadata-item',
+      // Shorts lockups: only the "1.2K views" subhead, there is no upload time on these cards.
+      '.shortsLockupViewModelHostMetadataSubhead span',
+      '.shortsLockupViewModelHostOutsideMetadataSubhead span',
+      '[class*="MetadataSubhead" i] span',
+      'ytd-reel-item-renderer #metadata-line'
+    ]);
+    const result = { viewCount: null, viewCountText: '', uploadAgeSeconds: null, uploadedText: '' };
+
+    const done = () => result.viewCount !== null && result.uploadAgeSeconds !== null;
+
+    // One text may hold both values ("1.2K views • 3 days ago"), so each part is tried for both.
+    const consider = (txt) => {
+      if (!txt) return;
+      for (const part of txt.split(/\s*[•·|]\s*/)) {
+        if (!part) continue;
+        if (result.viewCount === null) {
+          const views = parser.parseViewCount(part);
+          if (views !== null) {
+            result.viewCount = views;
+            result.viewCountText = part;
+          }
+        }
+        if (result.uploadAgeSeconds === null) {
+          const age = parser.findUploadAge(part);
+          if (age) {
+            result.uploadAgeSeconds = age.seconds;
+            result.uploadedText = age.text;
+          }
+        }
+      }
+    };
+
+    for (const el of pieces) {
+      // Skip wrapper spans whose text spans the whole line; their children are visited too.
+      if (el.querySelector && el.querySelector('span')) continue;
+      consider(cleanText(el));
+      if (done()) return result;
+    }
+
+    // Fallback 1: whole metadata rows, whatever element YouTube renders them in.
+    const lines = queryAll(cardEl, [
+      'yt-content-metadata-view-model',
+      '#metadata-line',
+      '[class*="metadata-row" i]',
+      '[class*="MetadataRow" i]'
+    ]);
+    for (const line of lines) {
+      consider(cleanText(line));
+      if (done()) return result;
+    }
+
+    // Fallback 2: the accessible label ("<title> by <channel> 1,234 views 3 days ago 10 minutes").
+    // Only the upload time is read from it; the title's own digits make view counts unreliable.
+    if (result.uploadAgeSeconds === null) {
+      for (const el of queryAll(cardEl, ['[aria-label]'])) {
+        const age = parser.findUploadAge(el.getAttribute('aria-label') || '');
+        if (age) {
+          result.uploadAgeSeconds = age.seconds;
+          result.uploadedText = age.text;
+          break;
+        }
+      }
+    }
+    return result;
+  }
+
   const MEMBERS_ONLY_RE =
     /^(members only|csak tagoknak|nur für mitglieder|réservé aux membres|solo para miembros|solo per gli abbonati|tylko dla wspierających)$/i;
 
@@ -497,6 +575,7 @@
       isWatched,
       isMembersOnly
     } = extractDurationAndFlags(cardEl, url);
+    const { viewCount, viewCountText, uploadAgeSeconds, uploadedText } = extractViewsAndAge(cardEl);
     const thumbnailUrl = extractThumbnail(cardEl, videoId);
     const hideTarget = resolveHideTarget(cardEl);
 
@@ -515,6 +594,10 @@
       watchedPercent,
       isWatched,
       isMembersOnly,
+      viewCount,
+      viewCountText,
+      uploadAgeSeconds,
+      uploadedText,
       thumbnailUrl,
       cardElement: cardEl,
       hideTarget

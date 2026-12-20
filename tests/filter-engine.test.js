@@ -205,7 +205,7 @@ test('status rules filter watched, membersOnly, and upcoming videos', () => {
   });
   assert.equal(engine.evaluateRule({ ...sampleVideo, isUpcoming: true }, upcomingRule).matched, true);
   assert.equal(engine.evaluateRule({ ...sampleVideo, isUpcoming: false }, upcomingRule).matched, false);
-  assert.match(engine.summarizeRule(watchedRule), /Watched \(≥ 90%\)/);
+  assert.match(engine.summarizeRule(watchedRule), /Watched ≥ 90%/);
   assert.match(engine.summarizeRule(membersRule), /Members-only/);
   assert.match(engine.summarizeRule(upcomingRule), /Upcoming/);
 });

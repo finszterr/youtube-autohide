@@ -63,22 +63,63 @@
         includeShorts: false,
         ...(overrides.length || {})
       },
-      status: {
-        watched: 'any',
-        membersOnly: 'any',
-        upcoming: 'any',
-        ...(overrides.status || {})
+      status: normalizeStatus(overrides.status),
+      age: {
+        mode: 'any', // 'any' | 'newer' | 'older'
+        amount: null,
+        unit: 'days', // 'hours' | 'days' | 'weeks' | 'months'
+        ...(overrides.age || {})
+      },
+      views: {
+        mode: 'any', // 'any' | 'lt' | 'gt'
+        value: null,
+        ...(overrides.views || {})
+      },
+      // When enabled, the rule only applies on the chosen days (0 = Sunday) between start and end.
+      schedule: {
+        enabled: false,
+        days: [],
+        start: '09:00',
+        end: '17:00',
+        ...(overrides.schedule || {})
       }
     };
   }
+
+  function normalizeStatus(status) {
+    const merged = {
+      watched: 'any', // 'any' | 'watched_gte' | 'watched_lt' | 'watched_any' | 'unwatched'
+      watchedPercent: 90,
+      membersOnly: 'any',
+      upcoming: 'any',
+      ...(status || {})
+    };
+    // Rules saved before the threshold existed used a fixed 90%.
+    if (merged.watched === 'watched_90') {
+      merged.watched = 'watched_gte';
+      merged.watchedPercent = 90;
+    }
+    const pct = Number(merged.watchedPercent);
+    merged.watchedPercent = Number.isFinite(pct) ? Math.min(100, Math.max(0, pct)) : 90;
+    return merged;
+  }
+
+  const AGE_UNIT_SECONDS = Object.freeze({
+    hours: 3600,
+    days: 86400,
+    weeks: 7 * 86400,
+    months: 30 * 86400
+  });
 
   const exported = {
     STORAGE_KEYS,
     DEFAULT_SETTINGS,
     HISTORY_LIMIT_MIN,
     HISTORY_LIMIT_MAX,
+    AGE_UNIT_SECONDS,
     generateId,
-    createDefaultRule
+    createDefaultRule,
+    normalizeStatus
   };
 
   if (typeof module !== 'undefined' && module.exports) {

@@ -207,7 +207,124 @@
     }
   }
 
+  // ---- View count ("1.2K views", "1,2 E megtekintés", "12.345 Aufrufe", "No views") ----
+
+  const VIEW_WORDS = '(?:views?|megtekintés(?:ek)?|aufrufe?|vues?|visualizaciones|visualizzazioni|wyświetle(?:ń|nia|nie))';
+  const NO_VIEWS_RE = /^(no views|nincs megtekintés|keine aufrufe|aucune vue)$/i;
+  // Longest suffixes first so "Mrd" wins over "M".
+  const VIEW_SUFFIXES = [
+    ['mrd', 1e9], ['milliárd', 1e9], ['md', 1e9], ['b', 1e9],
+    ['millió', 1e6], ['mio', 1e6], ['m', 1e6],
+    ['ezer', 1e3], ['tsd', 1e3], ['k', 1e3], ['e', 1e3]
+  ];
+  const VIEW_COUNT_RE = new RegExp(
+    `(\\d[\\d.,\\s\\u00a0\\u202f]*?)\\s*(${VIEW_SUFFIXES.map(([s]) => s).join('|')})?\\.?\\s*${VIEW_WORDS}(?![\\p{L}])`,
+    'iu'
+  );
+
+  /**
+   * Parses a view-count label into a number. Returns null when the text holds no view count
+   * (live "watching" counters are deliberately not treated as views).
+   */
+  function parseViewCount(input) {
+    if (typeof input !== 'string') return null;
+    const text = canonicalizeText(input);
+    if (!text) return null;
+    if (NO_VIEWS_RE.test(text)) return 0;
+    const match = text.match(VIEW_COUNT_RE);
+    if (!match) return null;
+    const rawNumber = match[1].replace(/[\s\u00a0\u202f]/g, '');
+    const suffix = (match[2] || '').toLowerCase();
+    const multiplier = suffix ? (VIEW_SUFFIXES.find(([s]) => s === suffix) || [, 1])[1] : 1;
+
+    let value;
+    if (multiplier > 1) {
+      // With a suffix the separator is a decimal mark: "1.2K", "1,2 E".
+      value = parseFloat(rawNumber.replace(',', '.'));
+    } else {
+      // Without one, "." and "," are thousands separators: "1,234", "12.345".
+      value = parseInt(rawNumber.replace(/[.,]/g, ''), 10);
+    }
+    if (!Number.isFinite(value)) return null;
+    return Math.round(value * multiplier);
+  }
+
+  // ---- Upload age ("3 days ago", "3 napja", "2 órával ezelőtt", "vor 3 Tagen") ----
+
+  const MINUTE = 60;
+  const HOUR = 3600;
+  const DAY = 86400;
+  const AGE_UNITS = [
+    // English
+    [/^(?:second|sec)s?$/i, 1],
+    [/^(?:minute|min)s?$/i, MINUTE],
+    [/^hours?$/i, HOUR],
+    [/^days?$/i, DAY],
+    [/^weeks?$/i, 7 * DAY],
+    [/^months?$/i, 30 * DAY],
+    [/^years?$/i, 365 * DAY],
+    // Hungarian (stems: "másodperce", "perce", "órája", "napja", "hete", "hónapja", "éve" and the "…val ezelőtt" forms)
+    [/^másodperc/i, 1],
+    [/^perc/i, MINUTE],
+    [/^ór[aá]/i, HOUR],
+    [/^nap/i, DAY],
+    [/^h[eé]t/i, 7 * DAY],
+    [/^hónap/i, 30 * DAY],
+    [/^év/i, 365 * DAY],
+    // German
+    [/^sekunden?$/i, 1],
+    [/^minuten?$/i, MINUTE],
+    [/^stunden?$/i, HOUR],
+    [/^tag(?:en)?$/i, DAY],
+    [/^wochen?$/i, 7 * DAY],
+    [/^monat(?:en)?$/i, 30 * DAY],
+    [/^jahr(?:en)?$/i, 365 * DAY]
+  ];
+  const AGE_PATTERNS = [
+    /(\d+)\s*([\p{L}]+)\s+ago\b/iu, // English: "3 days ago", "Streamed 2 hours ago"
+    /\bvor\s+(\d+)\s*([\p{L}]+)/iu, // German: "vor 3 Tagen"
+    // Hungarian: only the "ago" forms ("3 napja", "2 órával ezelőtt"), so "5 perc fizika" is not an age.
+    /(\d+)\s*(másodperce|perce|órája|napja|hete|hónapja|éve|(?:másodperc|perc|ór[aá]|nap|h[eé]t|hónap|év)\p{L}*\s+ezelőtt)(?![\p{L}])/iu
+  ];
+
+  /**
+   * Finds a relative upload time ("3 days ago") anywhere in the text.
+   * Returns `{ seconds, text }` with the matched words, or null.
+   */
+  function findUploadAge(input) {
+    if (typeof input !== 'string') return null;
+    const text = canonicalizeText(input);
+    if (!text) return null;
+    for (const pattern of AGE_PATTERNS) {
+      const match = text.match(pattern);
+      if (!match) continue;
+      const amount = parseInt(match[1], 10);
+      const unitWord = match[2];
+      const unit = AGE_UNITS.find(([re]) => re.test(unitWord));
+      if (unit && Number.isFinite(amount)) return { seconds: amount * unit[1], text: match[0].trim() };
+    }
+    return null;
+  }
+
+  /** Parses a relative upload time into seconds ago, or null if the text has none. */
+  function parseUploadAgeSeconds(input) {
+    const found = findUploadAge(input);
+    return found ? found.seconds : null;
+  }
+
+  function formatCompactNumber(n) {
+    if (!Number.isFinite(n)) return '';
+    if (n >= 1e9) return `${+(n / 1e9).toFixed(1)}B`;
+    if (n >= 1e6) return `${+(n / 1e6).toFixed(1)}M`;
+    if (n >= 1e3) return `${+(n / 1e3).toFixed(1)}K`;
+    return String(n);
+  }
+
   const exported = {
+    parseViewCount,
+    parseUploadAgeSeconds,
+    findUploadAge,
+    formatCompactNumber,
     isUpcomingIndicator,
     isStrictLiveIndicator,
     isLiveIndicator,

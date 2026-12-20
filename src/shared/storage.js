@@ -281,6 +281,35 @@
     return next;
   }
 
+  const RULE_HIT_MEMORY = 500;
+
+  /**
+   * Counts hides that are not stored in the history (scheduled rules hide only for a while).
+   * Each rule remembers its last few hundred video IDs so a page reload does not count a
+   * video twice.
+   */
+  async function recordRuleHits(hits, area) {
+    if (!Array.isArray(hits) || hits.length === 0) return getRuleStats(area);
+    const stats = await getRuleStats(area);
+    const next = { ...stats };
+    let changed = false;
+    for (const hit of hits) {
+      if (!hit || !hit.ruleId || !hit.videoId) continue;
+      const cur = next[hit.ruleId] || { count: 0, lastHitAt: 0 };
+      const seen = Array.isArray(cur.seen) ? cur.seen : [];
+      if (seen.includes(hit.videoId)) continue;
+      next[hit.ruleId] = {
+        ...cur,
+        count: (cur.count || 0) + 1,
+        lastHitAt: Math.max(cur.lastHitAt || 0, hit.at || Date.now()),
+        seen: [hit.videoId, ...seen].slice(0, RULE_HIT_MEMORY)
+      };
+      changed = true;
+    }
+    if (changed) await storageSet({ [STORAGE_KEYS.RULE_STATS]: next }, area);
+    return next;
+  }
+
   async function clearRuleStats(area) {
     await storageSet({ [STORAGE_KEYS.RULE_STATS]: {} }, area);
     return {};
@@ -405,6 +434,7 @@
     clearHiddenVideos,
     getRuleStats,
     removeRuleStats,
+    recordRuleHits,
     clearRuleStats,
     getWhitelist,
     whitelistVideo,
