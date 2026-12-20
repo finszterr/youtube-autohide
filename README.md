@@ -123,6 +123,12 @@ By default AutoHide checks the newest **30** videos on Subscriptions, scrolling 
 if needed, and keeps checking further videos as you scroll. You can change all of this under
 **Settings**.
 
+## Recommended companion: YouWatch
+
+AutoHide for YouTube works well alongside [YouWatch](https://sniklaus.com/youwatch), especially
+on the Subscriptions page: AutoHide removes the videos you don't want, and YouWatch makes the
+ones that are left easier to get through.
+
 ## Development
 
 Requires Node.js 22 or newer.
