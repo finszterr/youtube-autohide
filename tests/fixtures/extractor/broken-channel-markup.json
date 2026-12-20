@@ -1,0 +1,70 @@
+{
+  "description": "Simulated YouTube update: channel moved to an unknown element, so channels come out empty.",
+  "pageType": "subscriptions",
+  "pathname": "/feed/subscriptions",
+  "expectedIssues": [
+    "no-channel"
+  ],
+  "videos": [
+    {
+      "videoId": "GGGGGGGGGG1",
+      "url": "https://www.youtube.com/watch?v=GGGGGGGGGG1",
+      "title": "First title",
+      "channelName": "",
+      "channelHandle": "",
+      "channelUrl": "",
+      "durationText": "",
+      "durationSeconds": null,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": null,
+      "viewCountText": "",
+      "uploadAgeSeconds": null,
+      "uploadedText": ""
+    },
+    {
+      "videoId": "GGGGGGGGGG2",
+      "url": "https://www.youtube.com/watch?v=GGGGGGGGGG2",
+      "title": "Second title",
+      "channelName": "",
+      "channelHandle": "",
+      "channelUrl": "",
+      "durationText": "",
+      "durationSeconds": null,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": null,
+      "viewCountText": "",
+      "uploadAgeSeconds": null,
+      "uploadedText": ""
+    },
+    {
+      "videoId": "GGGGGGGGGG3",
+      "url": "https://www.youtube.com/watch?v=GGGGGGGGGG3",
+      "title": "Third title",
+      "channelName": "",
+      "channelHandle": "",
+      "channelUrl": "",
+      "durationText": "",
+      "durationSeconds": null,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": null,
+      "viewCountText": "",
+      "uploadAgeSeconds": null,
+      "uploadedText": ""
+    }
+  ]
+}

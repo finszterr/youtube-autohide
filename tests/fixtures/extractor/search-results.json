@@ -1,0 +1,48 @@
+{
+  "description": "Search results (ytd-video-renderer): hidden byline is skipped, channel comes from #channel-info; Hungarian metadata.",
+  "pageType": "search",
+  "pathname": "/results?search_query=bread",
+  "expectedIssues": [],
+  "videos": [
+    {
+      "videoId": "CCCCCCCCCC1",
+      "url": "https://www.youtube.com/watch?v=CCCCCCCCCC1&pp=ygUFYnJlYWQ%3D",
+      "title": "Sourdough bread for beginners",
+      "channelName": "Bake With Jack",
+      "channelHandle": "@bakewithjack",
+      "channelUrl": "https://www.youtube.com/@bakewithjack",
+      "durationText": "15:00",
+      "durationSeconds": 900,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": 2300000,
+      "viewCountText": "2.3M views",
+      "uploadAgeSeconds": 31536000,
+      "uploadedText": "1 year ago"
+    },
+    {
+      "videoId": "CCCCCCCCCC2",
+      "url": "https://www.youtube.com/watch?v=CCCCCCCCCC2",
+      "title": "Kenyér 60 másodpercben",
+      "channelName": "Pékműhely",
+      "channelHandle": "@pekmuhely",
+      "channelUrl": "https://www.youtube.com/@pekmuhely",
+      "durationText": "0:59",
+      "durationSeconds": 59,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": 812,
+      "viewCountText": "812 megtekintés",
+      "uploadAgeSeconds": 432000,
+      "uploadedText": "5 napja"
+    }
+  ]
+}

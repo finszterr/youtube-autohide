@@ -1,0 +1,48 @@
+{
+  "description": "Subscriptions, classic ytd-rich-grid-media layout: partly watched video, upcoming premiere with a /channel/ URL.",
+  "pageType": "subscriptions",
+  "pathname": "/feed/subscriptions",
+  "expectedIssues": [],
+  "videos": [
+    {
+      "videoId": "BBBBBBBBBB1",
+      "url": "https://www.youtube.com/watch?v=BBBBBBBBBB1",
+      "title": "The surprising physics of ice",
+      "channelName": "Veritasium",
+      "channelHandle": "@Veritasium",
+      "channelUrl": "https://www.youtube.com/@Veritasium",
+      "durationText": "8:05",
+      "durationSeconds": 485,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": 40,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": 45000,
+      "viewCountText": "45K views",
+      "uploadAgeSeconds": 1209600,
+      "uploadedText": "2 weeks ago"
+    },
+    {
+      "videoId": "BBBBBBBBBB2",
+      "url": "https://www.youtube.com/watch?v=BBBBBBBBBB2",
+      "title": "Launch day premiere",
+      "channelName": "Space Agency",
+      "channelHandle": "",
+      "channelUrl": "https://www.youtube.com/channel/UC0000000000000000000001",
+      "durationText": "UPCOMING",
+      "durationSeconds": null,
+      "isLive": false,
+      "isUpcoming": true,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": null,
+      "viewCountText": "",
+      "uploadAgeSeconds": null,
+      "uploadedText": ""
+    }
+  ]
+}

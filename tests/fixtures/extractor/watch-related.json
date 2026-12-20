@@ -1,0 +1,48 @@
+{
+  "description": "Watch page sidebar lockups: channel is plain text without a link; short view count with the full one in aria-label.",
+  "pageType": "watch",
+  "pathname": "/watch?v=ZZZZZZZZZZZ",
+  "expectedIssues": [],
+  "videos": [
+    {
+      "videoId": "DDDDDDDDDD1",
+      "url": "https://www.youtube.com/watch?v=DDDDDDDDDD1",
+      "title": "Ten-minute stretching routine",
+      "channelName": "MoveDaily",
+      "channelHandle": "",
+      "channelUrl": "",
+      "durationText": "4:20",
+      "durationSeconds": 260,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": 890000,
+      "viewCountText": "890K views",
+      "uploadAgeSeconds": 20736000,
+      "uploadedText": "8 months ago"
+    },
+    {
+      "videoId": "DDDDDDDDDD2",
+      "url": "https://www.youtube.com/watch?v=DDDDDDDDDD2",
+      "title": "Mobility for desk workers",
+      "channelName": "Desk Health",
+      "channelHandle": "",
+      "channelUrl": "",
+      "durationText": "22:10",
+      "durationSeconds": 1330,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": 5600,
+      "viewCountText": "5.6K views",
+      "uploadAgeSeconds": 86400,
+      "uploadedText": "1 day ago"
+    }
+  ]
+}

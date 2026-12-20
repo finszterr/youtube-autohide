@@ -8,7 +8,9 @@
     WHITELIST: 'ytah_whitelist',
     RUNTIME_STATUS: 'ytah_runtime_status',
     RESCAN_NONCE: 'ytah_rescan_nonce',
-    RULE_STATS: 'ytah_rule_stats'
+    RULE_STATS: 'ytah_rule_stats',
+    // Icon fingerprints of YouTube's "Hide" menu item, learned from confirmed hides.
+    HIDE_ICONS: 'ytah_hide_icons'
   });
 
   // Hidden-video history is capped so each write stays fast; the oldest entries drop first.

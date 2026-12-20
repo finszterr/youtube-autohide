@@ -415,6 +415,32 @@
     return [];
   }
 
+  const MAX_HIDE_ICONS = 8;
+
+  async function getHideIcons(area) {
+    const res = await storageGet([STORAGE_KEYS.HIDE_ICONS], area);
+    const list = res[STORAGE_KEYS.HIDE_ICONS];
+    return Array.isArray(list) ? list.filter((x) => typeof x === 'string' && x) : [];
+  }
+
+  /** Remembers the icon of a menu item that was confirmed to hide a video (newest first). */
+  async function rememberHideIcon(fingerprint, area) {
+    if (!fingerprint) return getHideIcons(area);
+    const current = await getHideIcons(area);
+    if (current[0] === fingerprint) return current;
+    const next = [fingerprint, ...current.filter((f) => f !== fingerprint)].slice(0, MAX_HIDE_ICONS);
+    await storageSet({ [STORAGE_KEYS.HIDE_ICONS]: next }, area);
+    return next;
+  }
+
+  async function forgetHideIcon(fingerprint, area) {
+    const current = await getHideIcons(area);
+    if (!current.includes(fingerprint)) return current;
+    const next = current.filter((f) => f !== fingerprint);
+    await storageSet({ [STORAGE_KEYS.HIDE_ICONS]: next }, area);
+    return next;
+  }
+
   async function getAllState(area) {
     const [settings, filters, hiddenVideos, whitelist, ruleStats] = await Promise.all([
       getSettings(area),
@@ -445,6 +471,9 @@
     whitelistVideo,
     unwhitelistVideo,
     clearWhitelist,
+    getHideIcons,
+    rememberHideIcon,
+    forgetHideIcon,
     getAllState
   };
 

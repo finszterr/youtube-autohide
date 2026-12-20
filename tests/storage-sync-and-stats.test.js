@@ -163,3 +163,22 @@ test('when sync rejects writes, data is kept locally instead', async () => {
   assert.ok(STORAGE_KEYS.FILTERS in local.data);
   assert.equal((await storage.getFilters(areas))[0].id, 'r1');
 });
+
+test('learned Hide icons stay on this device, newest first, without duplicates', async () => {
+  const local = createArea();
+  const sync = createArea();
+  const areas = { local, sync };
+
+  assert.deepEqual(await storage.getHideIcons(areas), []);
+  await storage.rememberHideIcon('aaaa0001-10', areas);
+  await storage.rememberHideIcon('bbbb0002-12', areas);
+  assert.deepEqual(await storage.rememberHideIcon('aaaa0001-10', areas), ['aaaa0001-10', 'bbbb0002-12']);
+  assert.ok(STORAGE_KEYS.HIDE_ICONS in local.data);
+  assert.ok(!(STORAGE_KEYS.HIDE_ICONS in sync.data));
+
+  for (let i = 0; i < 12; i += 1) await storage.rememberHideIcon(`icon-${i}`, areas);
+  assert.equal((await storage.getHideIcons(areas)).length, 8);
+
+  assert.deepEqual(await storage.forgetHideIcon('icon-11', areas), (await storage.getHideIcons(areas)));
+  assert.ok(!(await storage.getHideIcons(areas)).includes('icon-11'));
+});

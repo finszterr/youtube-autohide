@@ -684,6 +684,9 @@
     };
   }
 
+  // "Hide" in the languages YouTube's interface is most often used in. Matching is exact
+  // (case-insensitive), so a longer label such as "Hide channel" never matches by accident.
+  // For any other language the menu item is found by its icon, learned from earlier hides.
   const DEFAULT_HIDE_LABELS = [
     'hide',
     'hide video',
@@ -699,8 +702,68 @@
     'ukryj',
     'verbergen',
     'skryť',
-    'skrýt'
+    'skrýt',
+    'skjul',
+    'dölj',
+    'piilota',
+    'ascunde',
+    'sakrij',
+    'skrij',
+    'gizle',
+    'скрыть',
+    'приховати',
+    'сакриј',
+    'скриване',
+    'απόκρυψη',
+    'הסתרה',
+    'إخفاء',
+    'پنهان کردن',
+    'छिपाएं',
+    'ซ่อน',
+    'ẩn',
+    'sembunyikan',
+    'itago',
+    '非表示',
+    '숨기기',
+    '隐藏',
+    '隱藏'
   ];
+
+  // FNV-1a: a short, stable id for an icon's shape.
+  function hashString(str) {
+    let h = 0x811c9dc5;
+    for (let i = 0; i < str.length; i += 1) {
+      h ^= str.charCodeAt(i);
+      h = Math.imul(h, 0x01000193) >>> 0;
+    }
+    return h.toString(16).padStart(8, '0');
+  }
+
+  /**
+   * Identifies a menu item by its icon rather than its text, so the same item is recognised
+   * whatever the interface language. Returns '' when the item has no icon (yet).
+   */
+  function getMenuItemFingerprint(itemEl) {
+    if (!itemEl || typeof itemEl.querySelectorAll !== 'function') return '';
+    const parts = [];
+    for (const shape of itemEl.querySelectorAll('svg path, svg circle, svg rect, svg polygon, svg ellipse')) {
+      const tag = String(shape.tagName || '').toLowerCase();
+      const geometry = ['d', 'points', 'cx', 'cy', 'r', 'rx', 'ry', 'x', 'y', 'width', 'height']
+        .map((name) => shape.getAttribute(name))
+        .filter((v) => v !== null && v !== '')
+        .join(',');
+      if (geometry) parts.push(`${tag}:${geometry.replace(/\s+/g, ' ').trim()}`);
+    }
+    if (parts.length === 0) {
+      // Older menus name the icon in an attribute instead of inlining the SVG.
+      const named = itemEl.querySelector('[icon]');
+      const name = named && named.getAttribute('icon');
+      if (name) parts.push(`icon:${name}`);
+    }
+    if (parts.length === 0) return '';
+    const joined = parts.join('|');
+    return `${hashString(joined)}-${joined.length}`;
+  }
 
   function findMenuButton(cardEl) {
     if (!cardEl) return null;
@@ -742,9 +805,40 @@
     );
   }
 
-  function findHideMenuItem(doc, customLabelsRaw = '') {
+  const MENU_ITEM_SELECTORS = [
+    'yt-list-item-view-model',
+    'ytd-menu-service-item-renderer',
+    'ytd-menu-navigation-item-renderer',
+    'tp-yt-paper-item',
+    '[role="menuitem"]'
+  ];
+
+  function toClickable(candidate) {
+    return candidate.matches && candidate.matches('button, a, [role="menuitem"]')
+      ? candidate
+      : queryFirst(candidate, ['[role="menuitem"]', 'button', 'a', 'tp-yt-paper-item']) || candidate;
+  }
+
+  /** The menu item (outermost element) that contains the given element, if any. */
+  function findMenuItemFor(el) {
+    if (!el || typeof el.closest !== 'function') return null;
+    let item = el.closest(MENU_ITEM_SELECTORS.join(', '));
+    while (item && item.parentElement) {
+      const outer = item.parentElement.closest(MENU_ITEM_SELECTORS.join(', '));
+      if (!outer) break;
+      item = outer;
+    }
+    return item;
+  }
+
+  /**
+   * Finds YouTube's "Hide" item in the open ⋮ menu: by its text first, then by the icon of an
+   * item that hid a video before (learnedIcons), which works in any interface language.
+   * An icon is only trusted when exactly one item in the menu has it.
+   */
+  function findHideMenuItem(doc, customLabelsRaw = '', learnedIcons = []) {
     const dropdown = getOpenPopupDropdown(doc);
-    if (!dropdown) return { dropdown: null, item: null, labels: [] };
+    if (!dropdown) return { dropdown: null, item: null, labels: [], fingerprint: '', matchedBy: '' };
 
     const extra = String(customLabelsRaw || '')
       .split(/[,\n]+/)
@@ -752,18 +846,17 @@
       .filter(Boolean);
     const allowed = new Set([...DEFAULT_HIDE_LABELS, ...extra]);
 
-    const itemSelectors = [
-      'yt-list-item-view-model',
-      'ytd-menu-service-item-renderer',
-      'ytd-menu-navigation-item-renderer',
-      'tp-yt-paper-item',
-      '[role="menuitem"]'
-    ];
-
-    const candidates = queryAll(dropdown, itemSelectors);
+    const candidates = queryAll(dropdown, MENU_ITEM_SELECTORS).filter(
+      // Never our own injected items.
+      (c) => !(typeof c.closest === 'function' && c.closest('[data-ytah-menu]'))
+    );
+    // Outermost items only: a menu item and the button inside it are one item.
+    const topLevel = candidates.filter(
+      (c) => !candidates.some((o) => o !== c && typeof o.contains === 'function' && o.contains(c))
+    );
     const seenLabels = [];
 
-    for (const candidate of candidates) {
+    for (const candidate of topLevel) {
       const labelEl =
         queryFirst(candidate, [
           '.ytListItemViewModelTitle',
@@ -775,15 +868,34 @@
       if (!text) continue;
       seenLabels.push(text);
       if (allowed.has(text)) {
-        const clickable =
-          (candidate.matches && candidate.matches('button, a, [role="menuitem"]'))
-            ? candidate
-            : queryFirst(candidate, ['[role="menuitem"]', 'button', 'a', 'tp-yt-paper-item']) || candidate;
-        return { dropdown, item: clickable, labels: seenLabels };
+        return {
+          dropdown,
+          item: toClickable(candidate),
+          labels: seenLabels,
+          fingerprint: getMenuItemFingerprint(candidate),
+          matchedBy: 'label'
+        };
       }
     }
 
-    return { dropdown, item: null, labels: seenLabels };
+    const learned = (Array.isArray(learnedIcons) ? learnedIcons : []).filter(Boolean);
+    if (learned.length > 0) {
+      const prints = topLevel.map((c) => getMenuItemFingerprint(c));
+      for (const fp of learned) {
+        const hits = prints.reduce((acc, p, i) => (p === fp ? [...acc, i] : acc), []);
+        if (hits.length === 1) {
+          return {
+            dropdown,
+            item: toClickable(topLevel[hits[0]]),
+            labels: seenLabels,
+            fingerprint: fp,
+            matchedBy: 'icon'
+          };
+        }
+      }
+    }
+
+    return { dropdown, item: null, labels: seenLabels, fingerprint: '', matchedBy: '' };
   }
 
   const UNDO_LABELS_RE =
@@ -805,7 +917,80 @@
         return btn;
       }
     }
-    return null;
+    // Any language: the button of the "Video hidden" box YouTube puts in place of the card.
+    return queryFirst(cardEl, [
+      'ytd-notification-multi-action-renderer button',
+      'ytd-notification-multi-action-renderer tp-yt-paper-button',
+      '[class*="notification-multi-action" i] button',
+      '[class*="NotificationMultiAction" i] button'
+    ]);
+  }
+
+  // ---- Self-diagnostics -------------------------------------------------------------------
+
+  const DIAG_MIN_SAMPLE = 3;
+  const DIAG_EMPTY_GRACE_MS = 8000;
+  // Pages where an empty video list almost certainly means the cards were not recognised.
+  const PAGES_NEVER_EMPTY = new Set(['subscriptions', 'home', 'watch']);
+
+  /** Links to videos inside the page's video list, whether or not they were recognised as cards. */
+  function countVideoLinks(doc, pageType = 'subscriptions') {
+    const rootEl = getFeedRoot(doc, pageType);
+    if (!rootEl) return 0;
+    return rootEl.querySelectorAll('a[href*="/watch?v="], a[href*="/shorts/"]').length;
+  }
+
+  /**
+   * Decides from one scan's counts whether reading the page still works. YouTube changes its
+   * page markup from time to time; when it does, cards are no longer found or their title and
+   * channel come out empty, and without this check filters would silently stop matching.
+   *
+   * stats: cardCount (cards found), videoLinkCount, checkedCount (cards read),
+   * unreadCount (of those, no title or link), channelCheckedCount (non-Short videos read),
+   * missingChannelCount (of those, no channel), elapsedMs (since the page opened), pageType.
+   */
+  function assessExtraction(stats = {}) {
+    const n = (v) => (Number.isFinite(v) && v > 0 ? v : 0);
+    const cardCount = n(stats.cardCount);
+    const videoLinkCount = n(stats.videoLinkCount);
+    const checkedCount = n(stats.checkedCount);
+    const unreadCount = n(stats.unreadCount);
+    const channelCheckedCount = n(stats.channelCheckedCount);
+    const missingChannelCount = n(stats.missingChannelCount);
+    const issues = [];
+
+    if (cardCount === 0) {
+      if (videoLinkCount > 0) {
+        issues.push({
+          code: 'no-cards',
+          short: 'videos not recognised',
+          message: `The page shows ${videoLinkCount} video links, but none was recognised as a video card. YouTube has probably changed its page layout.`
+        });
+      } else if (n(stats.elapsedMs) >= DIAG_EMPTY_GRACE_MS && PAGES_NEVER_EMPTY.has(stats.pageType)) {
+        issues.push({
+          code: 'no-videos',
+          short: 'no videos found',
+          message: 'No videos were found on this page. If you can see videos, YouTube has probably changed its page layout.'
+        });
+      }
+    } else {
+      if (checkedCount >= DIAG_MIN_SAMPLE && unreadCount * 2 >= checkedCount) {
+        issues.push({
+          code: 'no-title',
+          short: 'titles unreadable',
+          message: `The title or link of ${unreadCount} of ${checkedCount} video cards could not be read, so filters skip them. YouTube has probably changed its page layout.`
+        });
+      }
+      if (channelCheckedCount >= DIAG_MIN_SAMPLE && missingChannelCount * 2 >= channelCheckedCount) {
+        issues.push({
+          code: 'no-channel',
+          short: 'channels missing',
+          message: `The channel of ${missingChannelCount} of ${channelCheckedCount} videos could not be read, so channel filters miss them. YouTube has probably changed its page layout.`
+        });
+      }
+    }
+
+    return { ok: issues.length === 0, issues };
   }
 
   const exported = {
@@ -824,7 +1009,11 @@
     findMenuButton,
     findUndoButton,
     getOpenPopupDropdown,
-    findHideMenuItem
+    getMenuItemFingerprint,
+    findMenuItemFor,
+    findHideMenuItem,
+    countVideoLinks,
+    assessExtraction
   };
 
   if (typeof module !== 'undefined' && module.exports) {

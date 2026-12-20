@@ -1,0 +1,9 @@
+{
+  "description": "Simulated YouTube update: card element renamed, nothing recognised although videos are listed.",
+  "pageType": "subscriptions",
+  "pathname": "/feed/subscriptions",
+  "expectedIssues": [
+    "no-cards"
+  ],
+  "videos": []
+}

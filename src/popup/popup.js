@@ -32,6 +32,7 @@
     masterEnabled: document.getElementById('masterEnabled'),
     statusText: document.getElementById('statusText'),
     statusActions: document.getElementById('statusActions'),
+    statusWarning: document.getElementById('statusWarning'),
     scanDrawer: document.getElementById('scanDrawer'),
     closeScanDrawerBtn: document.getElementById('closeScanDrawerBtn'),
     scanSamplesList: document.getElementById('scanSamplesList'),
@@ -147,9 +148,22 @@
     });
   }
 
+  /** Problems reported by the tab: the page could not be read, or YouTube's Hide failed. */
+  function renderStatusWarnings(messages) {
+    if (!els.statusWarning) return;
+    els.statusWarning.textContent = '';
+    for (const msg of messages) {
+      const p = document.createElement('p');
+      p.textContent = `⚠ ${msg}`;
+      els.statusWarning.appendChild(p);
+    }
+    els.statusWarning.classList.toggle('hidden', messages.length === 0);
+  }
+
   async function refreshActiveTabStatus() {
     const tab = await getActiveTab();
     els.statusActions.textContent = '';
+    renderStatusWarnings([]);
 
     const isYouTubeUrl =
       tab && typeof tab.url === 'string' && tab.url.startsWith('https://www.youtube.com/');
@@ -189,10 +203,15 @@
         const onPage = pageName ? ` on ${pageName}` : '';
         const showLimit = status.pageType === 'subscriptions' || !status.pageType;
         const counted = showLimit ? `${status.inspectedCount}/${status.maxVideos}` : `${status.inspectedCount}`;
+        if (status.enabled) {
+          const diagIssues = (status.diagnostics && status.diagnostics.issues) || [];
+          renderStatusWarnings([
+            ...diagIssues.map((i) => i.message),
+            ...(status.lastError ? [status.lastError] : [])
+          ]);
+        }
         if (!status.enabled) {
           els.statusText.textContent = `Paused${onPage}`;
-        } else if (status.lastError) {
-          els.statusText.textContent = `Warning: ${status.lastError}`;
         } else if (status.dryRunMode) {
           els.statusText.textContent = `Preview${onPage}: ${status.previewCount ?? 0} would hide (${counted} checked)`;
         } else {

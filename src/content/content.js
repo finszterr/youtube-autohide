@@ -40,6 +40,8 @@
   let isProgrammaticMenuOpen = false;
   let isInjectingMenu = false;
   let lastUserMenuContext = null;
+  let lastMenuCard = null; // the card whose ⋮ menu the user opened last, for learning Hide's icon
+  let diagnosticsTimer = null;
   let popupObserver = null;
   let popupCleanupTimer = null;
   let retired = false;
@@ -100,7 +102,9 @@
       pendingDurationRetries: new Map(), // videoId -> retryCount
       stoppedAtLimit: false,
       userScrolled: false, // the user scrolled on this page visit (not our auto-scroll)
-      lastError: ''
+      lastError: '',
+      startedAt: Date.now(),
+      diagnostics: null // { ok, issues, stats } from the last scan: can the page still be read?
     };
   }
 
@@ -128,13 +132,37 @@
 
   async function loadExtensionState() {
     if (!isAlive()) throw new Error('Extension context invalidated');
-    const loaded = await YT.getAllState();
+    const [loaded, hideIcons] = await Promise.all([
+      YT.getAllState(),
+      YT.getHideIcons ? YT.getHideIcons() : Promise.resolve([])
+    ]);
     state = {
       settings: loaded.settings,
       filters: loaded.filters,
       hiddenIds: new Set((loaded.hiddenVideos || []).map((v) => v.videoId).filter(Boolean)),
-      whitelistedIds: new Set(loaded.whitelist || [])
+      whitelistedIds: new Set(loaded.whitelist || []),
+      hideIcons
     };
+  }
+
+  /** Remembers the icon of YouTube's Hide item, so it is found in any interface language. */
+  async function learnHideIcon(fingerprint) {
+    if (!fingerprint || !YT.rememberHideIcon) return;
+    if ((state.hideIcons || [])[0] === fingerprint) return;
+    try {
+      state.hideIcons = await YT.rememberHideIcon(fingerprint);
+    } catch (_) {
+      // best effort
+    }
+  }
+
+  async function unlearnHideIcon(fingerprint) {
+    if (!fingerprint || !YT.forgetHideIcon) return;
+    try {
+      state.hideIcons = await YT.forgetHideIcon(fingerprint);
+    } catch (_) {
+      // best effort
+    }
   }
 
   function hasAnyActiveChannelFilter() {
@@ -462,6 +490,7 @@
         applyShortsShelfVisibility();
         session.hiddenSet.clear();
         session.previewMatchSet.clear();
+        session.diagnostics = null;
         updateStatusPill();
         return;
       }
@@ -487,13 +516,23 @@
       const newlyHiddenRecords = [];
       const temporaryHits = [];
       let needsRetry = false;
+      const diag = { checkedCount: 0, unreadCount: 0, channelCheckedCount: 0, missingChannelCount: 0 };
 
       for (const card of cards) {
         if (state.settings.hideShortsShelf && YT.isInsideShortsShelf && YT.isInsideShortsShelf(card)) {
           continue;
         }
         const video = YT.extractVideoFromCard(card);
-        if (!video) continue;
+        diag.checkedCount += 1;
+        if (!video) {
+          diag.unreadCount += 1;
+          continue;
+        }
+        // Shorts cards carry no channel by design; it is looked up separately.
+        if (!video.isShort) {
+          diag.channelCheckedCount += 1;
+          if (!video.channelName && !video.channelHandle) diag.missingChannelCount += 1;
+        }
 
         const key = video.videoId;
         const alreadyInspected = session.inspectedSet.has(key);
@@ -619,6 +658,8 @@
         }
       }
 
+      updateDiagnostics(pageType, cards.length, diag);
+
       if (newlyHiddenRecords.length > 0) {
         await YT.recordHiddenVideos(newlyHiddenRecords);
       }
@@ -646,6 +687,37 @@
     } finally {
       isScanning = false;
     }
+  }
+
+  function updateDiagnostics(pageType, cardCount, counts) {
+    if (!YT.assessExtraction) return;
+    const stats = {
+      pageType,
+      cardCount,
+      videoLinkCount: cardCount === 0 && YT.countVideoLinks ? YT.countVideoLinks(document, pageType) : 0,
+      elapsedMs: Date.now() - session.startedAt,
+      ...counts
+    };
+    const result = YT.assessExtraction(stats);
+    const prev = session.diagnostics;
+    session.diagnostics = { ...result, stats };
+    if (!result.ok && (!prev || prev.ok)) {
+      console.warn(
+        '[YouTube AutoHide] Reading the page looks broken:',
+        result.issues.map((i) => i.message).join(' '),
+        stats
+      );
+    }
+  }
+
+  /** An empty page triggers no scan by itself, so check once more after the grace period. */
+  function scheduleDiagnosticsCheck() {
+    if (diagnosticsTimer) clearTimeout(diagnosticsTimer);
+    const gen = sessionGeneration;
+    diagnosticsTimer = setTimeout(() => {
+      diagnosticsTimer = null;
+      if (gen === sessionGeneration) scheduleScan(0);
+    }, 8500);
   }
 
   function buildHiddenRecord(video, decision, hideMethod = 'native') {
@@ -700,16 +772,16 @@
     const deadline = Date.now() + timeoutMs;
     let lastLabels = [];
     while (Date.now() < deadline) {
-      const res = YT.findHideMenuItem(document, state.settings.customHideLabels);
+      const res = YT.findHideMenuItem(document, state.settings.customHideLabels, state.hideIcons || []);
       if (res.labels && res.labels.length > 0) {
         lastLabels = res.labels;
       }
       if (res.item) {
-        return { item: res.item, labels: lastLabels };
+        return { item: res.item, labels: lastLabels, fingerprint: res.fingerprint || '', matchedBy: res.matchedBy || '' };
       }
       await sleep(60);
     }
-    return { item: null, labels: lastLabels };
+    return { item: null, labels: lastLabels, fingerprint: '', matchedBy: '' };
   }
 
   async function triggerNativeHide(cardEl) {
@@ -733,7 +805,7 @@
         }
 
         menuBtn.click();
-        const { item, labels } = await waitForHideMenuItem(1500);
+        const { item, labels, fingerprint, matchedBy } = await waitForHideMenuItem(1500);
         if (item) {
           item.click();
           // Confirm YouTube really hid it: the card is replaced/removed or shows an Undo button.
@@ -741,16 +813,21 @@
           while (Date.now() < deadline) {
             await sleep(150);
             if (!document.contains(cardEl) || (YT.findUndoButton && YT.findUndoButton(cardEl))) {
+              learnHideIcon(fingerprint);
               return { ok: true, reason: '' };
             }
           }
+          // An icon learned earlier no longer leads to Hide: stop trusting it.
+          if (matchedBy === 'icon') unlearnHideIcon(fingerprint);
           return { ok: false, reason: 'YouTube did not confirm the Hide click' };
         }
 
         closeOpenMenu();
         await sleep(200);
         const seen = labels.length ? ` (menu items: ${labels.join(', ')})` : ' (menu did not open)';
-        lastReason = `"Hide" option not found${seen}`;
+        lastReason = labels.length
+          ? `"Hide" option not found${seen}. Hide one video by hand with ⋮ → Hide and AutoHide will recognise the option from then on`
+          : `"Hide" option not found${seen}`;
       }
       return { ok: false, reason: lastReason };
     } finally {
@@ -864,6 +941,19 @@
       .dot.preview {
         background: #f59e0b;
       }
+      .dot.warn {
+        background: #fb923c;
+        box-shadow: 0 0 0 3px rgba(251, 146, 60, 0.3);
+      }
+      .warn-text {
+        color: #fdba74;
+        white-space: nowrap;
+        font-weight: 600;
+        cursor: help;
+      }
+      .warn-text:empty {
+        display: none;
+      }
       .text {
         white-space: nowrap;
         font-weight: 500;
@@ -905,6 +995,11 @@
     text.id = 'text';
     text.textContent = 'AutoHide';
 
+    // Shown when the page could not be read properly (see assessExtraction).
+    const warnText = document.createElement('span');
+    warnText.className = 'warn-text';
+    warnText.id = 'warn';
+
     const rescanBtn = document.createElement('button');
     rescanBtn.id = 'rescan';
     rescanBtn.title = 'Reset count and rescan top videos';
@@ -938,7 +1033,7 @@
       host.remove();
     });
 
-    pill.append(dot, text, rescanBtn, toggleBtn, closeBtn);
+    pill.append(dot, text, warnText, rescanBtn, toggleBtn, closeBtn);
     shadow.append(styleEl, pill);
 
     (document.body || document.documentElement).appendChild(host);
@@ -983,6 +1078,19 @@
       text.textContent = `AutoHide: ${hidden} hidden (${inspected}/${max})`;
       toggleBtn.textContent = 'Pause';
     }
+
+    const warnText = shadow.getElementById('warn');
+    const diag = state.settings.enabled ? session.diagnostics : null;
+    if (!warnText) return;
+    if (diag && !diag.ok && diag.issues.length > 0) {
+      dot.classList.add('warn');
+      warnText.textContent = `⚠ ${diag.issues[0].short}`;
+      warnText.title = diag.issues.map((i) => i.message).join('\n');
+    } else {
+      dot.classList.remove('warn');
+      warnText.textContent = '';
+      warnText.title = '';
+    }
   }
 
   function resetAndRescan() {
@@ -997,6 +1105,7 @@
     unhideAllDom();
     clearAllPreviewMarkers();
     scheduleScan(50);
+    scheduleDiagnosticsCheck();
   }
 
   let observerRetryTimer = null;
@@ -1137,14 +1246,48 @@
     });
   }
 
+  /**
+   * When the user picks an item from a card's ⋮ menu on Subscriptions and YouTube then hides
+   * the card, that item is Hide: its icon is remembered, so automatic hiding finds the item
+   * in any interface language without a custom label.
+   */
+  function maybeLearnFromMenuClick(target) {
+    const ctx = lastMenuCard;
+    if (!ctx || Date.now() - ctx.at > 15000) return;
+    if (!isSubscriptionsPage() || !YT.findMenuItemFor || !YT.getMenuItemFingerprint) return;
+    if (target.closest('[data-ytah-menu]')) return;
+    const dropdown = YT.getOpenPopupDropdown(document);
+    if (!dropdown || !dropdown.contains(target)) return;
+    const item = YT.findMenuItemFor(target);
+    if (!item) return;
+    lastMenuCard = null;
+    const fingerprint = YT.getMenuItemFingerprint(item);
+    if (!fingerprint) return;
+    const url = location.href;
+    const deadline = Date.now() + 2500;
+    const check = () => {
+      if (!isAlive() || location.href !== url) return;
+      if (!document.contains(ctx.card) || (YT.findUndoButton && YT.findUndoButton(ctx.card))) {
+        learnHideIcon(fingerprint);
+        return;
+      }
+      if (Date.now() < deadline) setTimeout(check, 200);
+    };
+    setTimeout(check, 200);
+  }
+
   function handleUserMenuTrigger(target) {
     if (isProgrammaticMenuOpen || !target || typeof target.closest !== 'function') return;
     if (!isAlive()) return;
-    if (!anyMenuFeatureEnabled()) return;
     const menuBtn = target.closest(YT.MENU_BUTTON_SELECTOR);
-    if (!menuBtn) return;
+    if (!menuBtn) {
+      maybeLearnFromMenuClick(target);
+      return;
+    }
     const card = menuBtn.closest(YT.VIDEO_CARD_SELECTOR);
     if (!card) return;
+    lastMenuCard = { card, at: Date.now() };
+    if (!anyMenuFeatureEnabled()) return;
 
     const video = YT.extractVideoFromCard(card);
     if (!video) return;
@@ -1198,6 +1341,7 @@
     pillDismissed = false;
     startObserver();
     scheduleScan(250);
+    scheduleDiagnosticsCheck();
   }
 
   function getStatusPayload() {
@@ -1214,6 +1358,7 @@
       previewCount: session.previewMatchSet.size,
       stoppedAtLimit: session.stoppedAtLimit,
       lastError: session.lastError || '',
+      diagnostics: session.diagnostics,
       samples: session.inspectedOrder.map((id) => session.inspectedSamples.get(id)).filter(Boolean)
     };
   }

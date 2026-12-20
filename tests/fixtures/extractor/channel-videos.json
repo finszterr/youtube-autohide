@@ -1,0 +1,28 @@
+{
+  "description": "Channel Videos tab: the channel comes from the page header and the URL.",
+  "pageType": "channel",
+  "pathname": "/@negynegynegy/videos",
+  "expectedIssues": [],
+  "videos": [
+    {
+      "videoId": "EEEEEEEEEE1",
+      "url": "https://www.youtube.com/watch?v=EEEEEEEEEE1",
+      "title": "Heti összefoglaló",
+      "channelName": "444.hu",
+      "channelHandle": "@negynegynegy",
+      "channelUrl": "",
+      "durationText": "31:15",
+      "durationSeconds": 1875,
+      "isLive": false,
+      "isUpcoming": false,
+      "isShort": false,
+      "watchedPercent": null,
+      "isWatched": false,
+      "isMembersOnly": false,
+      "viewCount": 12000,
+      "viewCountText": "12 E megtekintés",
+      "uploadAgeSeconds": 259200,
+      "uploadedText": "3 napja"
+    }
+  ]
+}
