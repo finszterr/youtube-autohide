@@ -60,36 +60,37 @@ only.
 
 No accounts, no servers, no analytics. Everything is stored in your browser's extension storage
 (and in your browser's own sync, if you use it). The extension only runs on `www.youtube.com`
-and asks for `storage` and `activeTab` permissions only.
+and asks only for the `storage`, `unlimitedStorage` (room for the hidden history and whitelist)
+and `activeTab` permissions.
 
 ## Install
 
 ### Firefox
 
-> A listing on **addons.mozilla.org** is on its way. Until then, use the signed `.xpi` from
-> Releases.
+> A listing on **addons.mozilla.org** and a signed `.xpi` are on their way. Until then, Firefox
+> can load the add-on temporarily.
 
-1. Download the `.xpi` file from the
+If the [latest release](../../releases/latest) has an `.xpi` file, download it and open it with
+Firefox (drag it onto a Firefox window, or *Add-ons* → ⚙ → *Install Add-on From File…*), then
+confirm.
+
+Otherwise:
+
+1. Download `autohide_for_youtube-<version>.zip` from the
    [latest release](../../releases/latest).
-2. Open it with Firefox (drag it onto a Firefox window, or *Add-ons* → ⚙ → *Install Add-on From
-   File…*) and confirm.
+2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and choose the
+   `.zip`.
+
+Release Firefox only keeps unsigned add-ons until it restarts, so you'll need to load it again
+after each restart.
 
 Needs Firefox 140 or newer (Firefox for Android 142 or newer).
-
-<details>
-<summary>Trying it without a signed build</summary>
-
-Release Firefox only installs signed add-ons permanently. To try an unsigned build:
-open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and choose
-`manifest.json` (or the `.zip`). It stays until Firefox restarts.
-
-</details>
 
 ### Chrome, Edge, Brave and other Chromium browsers
 
 The extension isn't in the Chrome Web Store, so it's installed in developer mode:
 
-1. Download `youtube_autohide-<version>.zip` from the
+1. Download `autohide_for_youtube-<version>.zip` from the
    [latest release](../../releases/latest) and **unzip it** to a folder you'll keep (the browser
    loads it from there each time it starts).
 2. Open `chrome://extensions` (Edge: `edge://extensions`).
@@ -138,7 +139,7 @@ npm install
 npm test                 # unit and DOM fixture tests
 npm run lint:firefox     # web-ext lint
 npm run start:firefox    # run in a fresh Firefox profile with live reload
-npm run build:firefox    # build dist/youtube_autohide-<version>.zip
+npm run build:firefox    # build dist/autohide_for_youtube-<version>.zip
 ```
 
 In Chrome, load the repository folder itself with **Load unpacked**.
