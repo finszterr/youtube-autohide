@@ -67,22 +67,9 @@ and `activeTab` permissions.
 
 ### Firefox
 
-> A listing on **addons.mozilla.org** and a signed `.xpi` are on their way. Until then, Firefox
-> can load the add-on temporarily.
-
-If the [latest release](../../releases/latest) has an `.xpi` file, download it and open it with
-Firefox (drag it onto a Firefox window, or *Add-ons* → ⚙ → *Install Add-on From File…*), then
-confirm.
-
-Otherwise:
-
-1. Download `autohide_for_youtube-<version>.zip` from the
-   [latest release](../../releases/latest).
-2. Open `about:debugging#/runtime/this-firefox`, click **Load Temporary Add-on…** and choose the
-   `.zip`.
-
-Release Firefox only keeps unsigned add-ons until it restarts, so you'll need to load it again
-after each restart.
+Install it from
+[addons.mozilla.org](https://addons.mozilla.org/firefox/addon/youtube-autohide/). Firefox keeps it
+up to date automatically.
 
 Needs Firefox 140 or newer (Firefox for Android 142 or newer).
 
@@ -166,7 +153,8 @@ markup and turn it into a test.
 2. Commit, then tag and push: `git tag v1.1.0 && git push origin v1.1.0`.
 3. The [Release workflow](.github/workflows/release.yml) runs the tests, builds the zip and
    publishes a GitHub release with it. If the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets are
-   set, it also has Mozilla sign an `.xpi` and attaches that.
+   set, it also submits the version to the addons.mozilla.org listing. Without them, upload the
+   zip there yourself.
 
 ## License
 

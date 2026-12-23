@@ -1,6 +1,6 @@
 {
   "name": "youtube-autohide",
-  "version": "1.0.0",
+  "version": "1.0.1",
   "private": true,
   "license": "MIT",
   "description": "Chrome and Firefox extension that automatically hides unwanted videos on YouTube (Subscriptions, Home, search and more) with custom filters.",
