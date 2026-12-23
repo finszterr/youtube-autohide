@@ -153,8 +153,10 @@ markup and turn it into a test.
 2. Commit, then tag and push: `git tag v1.1.0 && git push origin v1.1.0`.
 3. The [Release workflow](.github/workflows/release.yml) runs the tests, builds the zip and
    publishes a GitHub release with it. If the `AMO_JWT_ISSUER` and `AMO_JWT_SECRET` secrets are
-   set, it also submits the version to the addons.mozilla.org listing. Without them, upload the
-   zip there yourself.
+   set, it also submits the version to the addons.mozilla.org listing, waits up to 15 minutes for
+   approval and attaches the signed `.xpi`. Without them, upload the zip there yourself.
+4. If approval took longer, run the [Attach .xpi workflow](.github/workflows/attach-xpi.yml) with
+   the tag once the version is approved.
 
 ## License
 

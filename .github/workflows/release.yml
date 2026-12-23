@@ -11,6 +11,8 @@ permissions:
 jobs:
   release:
     runs-on: ubuntu-latest
+    outputs:
+      submitted: ${{ steps.amo.outcome == 'success' }}
     steps:
       - uses: actions/checkout@v5
       - uses: actions/setup-node@v5
@@ -32,10 +34,11 @@ jobs:
       - name: Build zip
         run: npm run build:firefox
 
-      # Submits the new version to the public addons.mozilla.org listing. Doesn't wait for
-      # Mozilla's approval, so no .xpi comes back; Firefox users get the update from AMO.
+      # Submits the new version to the public addons.mozilla.org listing without waiting for
+      # Mozilla's approval; the attach-xpi job below picks up the signed .xpi afterwards.
       # Skipped until the AMO API key is added as repository secrets.
       - name: Submit to addons.mozilla.org
+        id: amo
         env:
           AMO_JWT_ISSUER: ${{ secrets.AMO_JWT_ISSUER }}
           AMO_JWT_SECRET: ${{ secrets.AMO_JWT_SECRET }}
@@ -46,3 +49,10 @@ jobs:
         env:
           GH_TOKEN: ${{ github.token }}
         run: gh release create "$GITHUB_REF_NAME" dist/*.zip --title "$GITHUB_REF_NAME" --generate-notes
+
+  attach-xpi:
+    needs: release
+    if: needs.release.outputs.submitted == 'true'
+    uses: ./.github/workflows/attach-xpi.yml
+    with:
+      tag: ${{ github.ref_name }}

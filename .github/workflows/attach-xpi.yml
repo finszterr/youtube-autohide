@@ -1,0 +1,38 @@
+name: Attach .xpi
+
+# Adds Mozilla's signed .xpi to an existing GitHub release. The Release workflow calls this;
+# run it by hand if approval took longer than the wait.
+on:
+  workflow_call:
+    inputs:
+      tag:
+        type: string
+        required: true
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Release tag, e.g. v1.0.1
+        type: string
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  attach:
+    runs-on: ubuntu-latest
+    env:
+      TAG: ${{ inputs.tag }}
+    steps:
+      - uses: actions/checkout@v5
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 22
+
+      - name: Wait for approval and download the .xpi
+        run: node .github/scripts/fetch-xpi.mjs "${TAG#v}" "autohide_for_youtube-${TAG#v}.xpi"
+
+      - name: Attach it to the GitHub release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: gh release upload "$TAG" "autohide_for_youtube-${TAG#v}.xpi" --clobber
