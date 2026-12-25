@@ -107,3 +107,21 @@ test('matchTitleCondition ignores Unicode composition, invisible chars and NBSP 
   );
   assert.equal(parser.normalizeText('Just\u200BVidman'), 'justvidman');
 });
+
+test('formatCompactNumber moves to the next unit when rounding reaches it', () => {
+  const cases = [
+    [0, '0'],
+    [999, '999'],
+    [1000, '1K'],
+    [1250, '1.3K'],
+    [999900, '999.9K'],
+    [999999, '1M'],
+    [1200000, '1.2M'],
+    [999999999, '1B'],
+    [2300000000, '2.3B']
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(parser.formatCompactNumber(input), expected, String(input));
+  }
+  assert.equal(parser.formatCompactNumber(NaN), '');
+});
