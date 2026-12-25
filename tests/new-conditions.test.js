@@ -18,7 +18,7 @@ const video = {
   uploadAgeSeconds: 3 * DAY
 };
 
-test('parseViewCount understands English, Hungarian and German labels', () => {
+test('parseViewCount understands English, Hungarian, German, French and Spanish labels', () => {
   const cases = {
     '1.2K views': 1200,
     '987 views': 987,
@@ -32,6 +32,9 @@ test('parseViewCount understands English, Hungarian and German labels', () => {
     '1 234 megtekintés': 1234,
     '12.345 Aufrufe': 12345,
     '1,2 Mio. Aufrufe': 1200000,
+    '1,2 M de vues': 1200000,
+    '1,2 M de visualizaciones': 1200000,
+    '12 k vues': 12000,
     'No views': 0,
     'Nincs megtekintés': 0
   };

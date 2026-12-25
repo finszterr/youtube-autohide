@@ -218,7 +218,7 @@
     ['ezer', 1e3], ['tsd', 1e3], ['k', 1e3], ['e', 1e3]
   ];
   const VIEW_COUNT_RE = new RegExp(
-    `(\\d[\\d.,\\s\\u00a0\\u202f]*?)\\s*(${VIEW_SUFFIXES.map(([s]) => s).join('|')})?\\.?\\s*${VIEW_WORDS}(?![\\p{L}])`,
+    `(\\d[\\d.,\\s\\u00a0\\u202f]*?)\\s*(${VIEW_SUFFIXES.map(([s]) => s).join('|')})?\\.?\\s*(?:de\\s+)?${VIEW_WORDS}(?![\\p{L}])`,
     'iu'
   );
 
