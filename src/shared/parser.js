@@ -340,12 +340,25 @@
     return `${+(n / 1e9).toFixed(1)}B`;
   }
 
+  /**
+   * Like formatCompactNumber, but never rounds: "1.25M", or all digits when a short form would
+   * lose some. For input fields, whose text is parsed back and saved.
+   */
+  function formatExactCount(n) {
+    if (!Number.isFinite(n)) return '';
+    for (const [unit, suffix] of [[1e9, 'B'], [1e6, 'M'], [1e3, 'K']]) {
+      if (n >= unit && n % (unit / 100) === 0) return `${n / unit}${suffix}`;
+    }
+    return String(n);
+  }
+
   const exported = {
     parseViewCount,
     parseUploadAgeSeconds,
     findUploadAge,
     getPageType,
     formatCompactNumber,
+    formatExactCount,
     isUpcomingIndicator,
     isStrictLiveIndicator,
     isLiveIndicator,

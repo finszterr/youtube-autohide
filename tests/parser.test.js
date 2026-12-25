@@ -125,3 +125,21 @@ test('formatCompactNumber moves to the next unit when rounding reaches it', () =
   }
   assert.equal(parser.formatCompactNumber(NaN), '');
 });
+
+test('formatExactCount shortens a count only when no digits are lost', () => {
+  const cases = [
+    [0, '0'],
+    [999, '999'],
+    [1000, '1K'],
+    [1250, '1.25K'],
+    [1234, '1234'],
+    [999999, '999999'],
+    [1250000, '1.25M'],
+    [1234567, '1234567'],
+    [2300000000, '2.3B']
+  ];
+  for (const [input, expected] of cases) {
+    assert.equal(parser.formatExactCount(input), expected, String(input));
+  }
+  assert.equal(parser.formatExactCount(NaN), '');
+});

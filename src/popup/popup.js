@@ -746,7 +746,7 @@
     const views = rule.views || {};
     els.viewsModeSelect.value = views.mode || 'any';
     els.viewsValueInput.value =
-      views.value !== null && views.value !== undefined ? YT.formatCompactNumber(Number(views.value)) : '';
+      views.value !== null && views.value !== undefined ? YT.formatExactCount(Number(views.value)) : '';
 
     editorPages = new Set(Array.isArray(rule.pages) ? rule.pages : []);
     renderRulePageChips();
